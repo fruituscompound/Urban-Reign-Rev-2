@@ -1,0 +1,113 @@
+name: Build Urban Reign PC (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      elf_url:
+        description: "Optional direct URL to SLUS_212.09 (leave blank if game/SLUS_212.09 is in the repo or SLUS_212_09_URL secret is set)"
+        required: false
+        default: ""
+      enable_lto:
+        description: "Enable MSVC LTO (/GL + /LTCG) for runtime/port (slower link, slightly faster runtime)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      URBAN_JOBS: "4"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Detect Visual Studio 2022
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsroot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsroot) {
+            throw "Visual Studio 2022 with C++ tools not found on runner."
+          }
+          Write-Host "VSROOT=$vsroot"
+          "VSROOT=$vsroot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/port/_deps
+          key: win-deps-${{ hashFiles('CMakeLists.txt', 'runtime/CMakeLists.txt', 'src/CMakeLists.txt', 'thirdparty/pcsx2-gs/CMakeLists.txt') }}
+          restore-keys: |
+            win-deps-
+
+      - name: Prepare SLUS_212.09 (if generated/ is missing)
+        shell: pwsh
+        env:
+          INPUT_ELF_URL: ${{ inputs.elf_url }}
+          SECRET_ELF_URL: ${{ secrets.SLUS_212_09_URL }}
+        run: |
+          if (Test-Path "generated/register_functions.cpp") {
+            Write-Host "generated/ already exists; skipping ELF download."
+            exit 0
+          }
+          New-Item -ItemType Directory -Force -Path "game" | Out-Null
+          if (Test-Path "game/SLUS_212.09") {
+            Write-Host "Using game/SLUS_212.09 from repository."
+            exit 0
+          }
+          $url = if ($env:INPUT_ELF_URL) { $env:INPUT_ELF_URL } else { $env:SECRET_ELF_URL }
+          if (-not $url) {
+            throw "Missing game/SLUS_212.09! Put SLUS_212.09 in game/ (private repo), set the SLUS_212_09_URL secret, or pass elf_url when running the workflow."
+          }
+          Write-Host "Downloading SLUS_212.09..."
+          Invoke-WebRequest -Uri $url -OutFile "game/SLUS_212.09"
+
+      - name: Generate recompiled C++ code
+        shell: pwsh
+        run: |
+          if (Test-Path "generated/register_functions.cpp") {
+            Write-Host "generated/ already exists; skipping generate step."
+            exit 0
+          }
+          python build.py generate --elf game/SLUS_212.09
+
+      - name: Configure and build urban.exe + pcsx2gs.dll + mods
+        shell: pwsh
+        env:
+          ENABLE_LTO: ${{ inputs.enable_lto }}
+        run: |
+          if ($env:ENABLE_LTO -eq "true") {
+            python build.py configure -DURBAN_TOOLS_ONLY=OFF -DURBAN_LTO=ON
+          }
+          python build.py build
+
+      - name: Package release ZIP
+        shell: pwsh
+        run: |
+          python build.py release
+          New-Item -ItemType Directory -Force -Path "dist_artifacts" | Out-Null
+          Copy-Item "build/release/*.zip" "dist_artifacts/" -ErrorAction SilentlyContinue
+          if (Test-Path "build/port/bin/mods") {
+            Compress-Archive -Path "build/port/bin/mods/*" -DestinationPath "dist_artifacts/UrbanReign-BuiltIn-Mods.zip" -Force
+          }
+          Get-ChildItem "dist_artifacts"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: UrbanReign-PC-Fork-Windows
+          path: dist_artifacts/*.zip
+          retention-days: 30
