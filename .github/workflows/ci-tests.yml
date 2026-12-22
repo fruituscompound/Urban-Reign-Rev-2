@@ -1,0 +1,42 @@
+name: Runtime tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iop-tests:
+    name: IOP tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
+        run: cmake -S runtime/ps2xIOP -B build/ps2-iop -DCMAKE_CXX_COMPILER=clang++ -DPS2X_IOP_BUILD_TESTS=ON
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -S runtime/ps2xIOP -B build/ps2-iop -DPS2X_IOP_BUILD_TESTS=ON
+
+      - name: Build tests
+        run: cmake --build build/ps2-iop --config Release --parallel 2
+
+      - name: Run tests
+        run: ctest --test-dir build/ps2-iop -C Release --output-on-failure
