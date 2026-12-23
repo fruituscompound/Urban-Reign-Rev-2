@@ -672,9 +672,13 @@ def override_roots(layout, custom):
     return [layout.game_dir / "overrides", layout.game_dir / "mods" / "overrides"]
 
 
+OVERRIDE_SCAN_LIMIT = 20000  # never walk a huge / cloud folder forever while the window refreshes
+
+
 def count_overrides(roots):
     counts = {"DVD000": 0, "DVD001": 0, "other": 0}
     seen = []
+    scanned = 0
     for root in roots:
         root = Path(root)
         if not root.is_dir():
@@ -684,6 +688,9 @@ def count_overrides(roots):
             continue
         seen.append(real)
         for p in root.rglob("*"):
+            scanned += 1
+            if scanned > OVERRIDE_SCAN_LIMIT:
+                break
             if not p.is_file():
                 continue
             parts = [x.lower() for x in p.relative_to(root).parts[:-1]]
@@ -704,7 +711,9 @@ def count_overrides(roots):
 
 def _version_of(cmd):
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        out = run_hidden(cmd, timeout=10, capture=True)
+        if out is None:
+            return None
         text = (out.stdout or "") + (out.stderr or "")
         m = re.search(r"(\d+\.\d+(\.\d+)?)", text)
         return m.group(1) if m and out.returncode == 0 else None
@@ -723,9 +732,10 @@ def find_visual_studio():
         "Microsoft Visual Studio/Installer/vswhere.exe"
     if vswhere.exists():
         try:
-            out = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires",
-                                  "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property",
-                                  "installationPath"], capture_output=True, text=True, timeout=30).stdout
+            res = run_hidden([str(vswhere), "-latest", "-products", "*", "-requires",
+                              "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property",
+                              "installationPath"], timeout=15, capture=True)
+            out = res.stdout if res is not None else ""
             lines = [l.strip() for l in out.splitlines() if l.strip()]
             if lines and vcvars(lines[0]):
                 return lines[0]
@@ -882,7 +892,7 @@ class BuildJob:
         self.cancelled = True
         try:
             if WINDOWS:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+                run_hidden(["taskkill", "/T", "/F", "/PID", str(proc.pid)], timeout=15)
             else:
                 import signal
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
@@ -992,3 +1002,104 @@ def apply_winlator_preset(layout):
             changes.append((section_name, key, before, value))
     doc.save(path)
     return {"changes": changes, "source": source}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Diagnostics and safe subprocesses (launcher_debug.log)
+# ---------------------------------------------------------------------------------------------------------------
+
+_debug_lock = threading.Lock()
+_debug_path = None
+DEBUG_LOG_MAX = 256 * 1024
+
+
+def debug_log_path():
+    """launcher_debug.log next to the launcher program (or in launcher/ when run from source)."""
+    global _debug_path
+    if _debug_path is None:
+        if getattr(sys, "frozen", False):
+            folder = Path(sys.executable).resolve().parent
+        else:
+            folder = Path(__file__).resolve().parent
+        _debug_path = folder / "launcher_debug.log"
+    return _debug_path
+
+
+def debug_log(message):
+    """Appends one line to launcher_debug.log. Never raises; keeps the file capped (starts again when too big)."""
+    if os.environ.get("URBAN_LAUNCHER_NO_LOG"):
+        return
+    try:
+        path = debug_log_path()
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        line = "%s.%03d [%s] %s\n" % (stamp, int((time.time() % 1) * 1000), threading.current_thread().name,
+                                     str(message).replace("\n", " ")[:2000])
+        with _debug_lock:
+            mode = "a"
+            try:
+                if path.stat().st_size > DEBUG_LOG_MAX:
+                    mode = "w"
+            except OSError:
+                pass
+            with open(path, mode, encoding="utf-8", errors="replace") as f:
+                f.write(line)
+    except Exception:
+        pass
+
+
+def hidden_subprocess_kwargs():
+    """Keyword arguments so a child process never waits for input and never opens a console window.
+
+    In a PyInstaller windowed (--noconsole) program sys.stdin/stdout/stderr are None, so children get DEVNULL."""
+    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if WINDOWS:
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    return kwargs
+
+
+def run_hidden(cmd, timeout=20, capture=False, cwd=None):
+    """subprocess.run that cannot hang a windowed launcher: DEVNULL streams, no console window, always a timeout.
+
+    Returns the CompletedProcess, or None on error / timeout."""
+    kwargs = hidden_subprocess_kwargs()
+    if capture:
+        kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    started = time.time()
+    try:
+        return subprocess.run([str(c) for c in cmd], timeout=timeout, cwd=cwd, **kwargs)
+    except subprocess.TimeoutExpired:
+        debug_log("timeout after %.1fs: %s" % (time.time() - started, cmd))
+        return None
+    except Exception as error:
+        debug_log("could not run %s: %s" % (cmd, error))
+        return None
+
+
+# Disc image checks are cached by (path, size, modification time): refreshing the window never re-reads a disc.
+_iso_cache = {}
+_iso_cache_lock = threading.Lock()
+_inspect_iso_uncached = inspect_iso
+
+
+def inspect_iso(path):  # noqa: F811
+    if not path or not str(path).strip():
+        return _inspect_iso_uncached(path)
+    try:
+        st = os.stat(str(path))
+        key = (os.path.normcase(os.path.abspath(str(path))), st.st_size, st.st_mtime_ns)
+    except (OSError, ValueError):
+        return _inspect_iso_uncached(path)
+    with _iso_cache_lock:
+        hit = _iso_cache.get(key)
+    if hit is not None:
+        return dict(hit)
+    started = time.time()
+    result = _inspect_iso_uncached(path)
+    took = time.time() - started
+    if took > 1.0:
+        debug_log("inspect_iso %s took %.1fs" % (path, took))
+    with _iso_cache_lock:
+        if len(_iso_cache) > 64:
+            _iso_cache.clear()
+        _iso_cache[key] = dict(result)
+    return result

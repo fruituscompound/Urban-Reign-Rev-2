@@ -77,12 +77,219 @@ def open_path(path):
         return False
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Native file / folder dialogs (Windows): comdlg32 / shell32 through ctypes, on a private STA thread.
+#
+# pywebview 6.2.1 runs every js_api call on a plain Python worker thread and its Windows create_file_dialog() calls
+# WinForms OpenFileDialog.ShowDialog() straight from that thread, without marshalling to the WinForms UI thread and
+# without an owner window. A common dialog needs an STA thread with a message loop, and without an owner it can open
+# behind the launcher, which then looks frozen. This dialog runs on its own STA thread, is owned by the launcher
+# window (modal, always in front) and never touches the WebView2 / WinForms UI thread.
+# ---------------------------------------------------------------------------------------------------------------
+
+_dialog_lock = threading.Lock()
+
+
+def _launcher_hwnd(title_part="Urban Reign"):
+    """Handle of the launcher's top window (0 if not found)."""
+    if not core.WINDOWS:
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        pid = os.getpid()
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def callback(hwnd, _lparam):
+            owner_pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner_pid))
+            if owner_pid.value == pid and user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                if title_part.lower() in buf.value.lower():
+                    found.append(hwnd)
+                    return False
+            return True
+
+        user32.EnumWindows(callback, 0)
+        if found:
+            return found[0]
+        hwnd = user32.GetForegroundWindow()
+        return hwnd or 0
+    except Exception as error:
+        core.debug_log("launcher window handle not found: %s" % error)
+        return 0
+
+
+def _win_open_file(title, owner):
+    import ctypes
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND), ("hInstance", wintypes.HINSTANCE),
+                    ("lpstrFilter", wintypes.LPCWSTR), ("lpstrCustomFilter", wintypes.LPWSTR),
+                    ("nMaxCustFilter", wintypes.DWORD), ("nFilterIndex", wintypes.DWORD),
+                    ("lpstrFile", wintypes.LPWSTR), ("nMaxFile", wintypes.DWORD),
+                    ("lpstrFileTitle", wintypes.LPWSTR), ("nMaxFileTitle", wintypes.DWORD),
+                    ("lpstrInitialDir", wintypes.LPCWSTR), ("lpstrTitle", wintypes.LPCWSTR),
+                    ("Flags", wintypes.DWORD), ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
+                    ("lpstrDefExt", wintypes.LPCWSTR), ("lCustData", wintypes.LPARAM), ("lpfnHook", wintypes.LPVOID),
+                    ("lpTemplateName", wintypes.LPCWSTR), ("pvReserved", wintypes.LPVOID),
+                    ("dwReserved", wintypes.DWORD), ("FlagsEx", wintypes.DWORD)]
+
+    OFN_HIDEREADONLY = 0x4
+    OFN_NOCHANGEDIR = 0x8
+    OFN_PATHMUSTEXIST = 0x800
+    OFN_FILEMUSTEXIST = 0x1000
+    OFN_EXPLORER = 0x80000
+    buf = ctypes.create_unicode_buffer(32768)
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+    ofn.hwndOwner = owner or None
+    ofn.lpstrFilter = "Disc images (*.iso;*.bin;*.img)\0*.iso;*.ISO;*.bin;*.img\0All files (*.*)\0*.*\0\0"
+    ofn.nFilterIndex = 1
+    ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
+    ofn.nMaxFile = 32768
+    ofn.lpstrTitle = title
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY
+    comdlg32 = ctypes.windll.comdlg32
+    comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+    comdlg32.GetOpenFileNameW.restype = wintypes.BOOL
+    if owner:
+        ctypes.windll.user32.SetForegroundWindow(owner)
+    ok = comdlg32.GetOpenFileNameW(ctypes.byref(ofn))
+    return buf.value if ok else ""
+
+
+def _win_pick_folder(title, owner):
+    import ctypes
+    from ctypes import wintypes
+
+    ole32 = ctypes.windll.ole32
+    shell32 = ctypes.windll.shell32
+    FOS_PICKFOLDERS = 0x20
+    FOS_FORCEFILESYSTEM = 0x40
+    SIGDN_FILESYSPATH = 0x80058000
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                    ("Data4", ctypes.c_ubyte * 8)]
+
+    def guid(text):
+        import uuid
+        u = uuid.UUID(text)
+        g = GUID()
+        g.Data1, g.Data2, g.Data3 = u.fields[0], u.fields[1], u.fields[2]
+        rest = u.bytes[8:]
+        for i in range(8):
+            g.Data4[i] = rest[i]
+        return g
+
+    def method(ptr, index, *argtypes):
+        vtable = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        proto = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)
+        return proto(vtable[index])
+
+    clsid = guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")  # FileOpenDialog
+    iid = guid("D57C7288-D4AD-4768-BE02-9D969532D960")    # IFileOpenDialog
+    dialog = ctypes.c_void_p()
+    ole32.CoCreateInstance.argtypes = [ctypes.POINTER(GUID), ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(GUID),
+                                       ctypes.POINTER(ctypes.c_void_p)]
+    hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(dialog))
+    if hr != 0 or not dialog:
+        raise OSError("FileOpenDialog not available (0x%08x)" % (hr & 0xFFFFFFFF))
+    try:
+        options = wintypes.DWORD()
+        method(dialog, 10, ctypes.POINTER(wintypes.DWORD))(dialog, ctypes.byref(options))  # GetOptions
+        method(dialog, 9, wintypes.DWORD)(dialog, options.value | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)  # SetOptions
+        method(dialog, 17, wintypes.LPCWSTR)(dialog, title)  # SetTitle
+        if owner:
+            ctypes.windll.user32.SetForegroundWindow(owner)
+        hr = method(dialog, 3, wintypes.HWND)(dialog, owner or None)  # Show
+        if hr != 0:
+            return ""  # cancelled
+        item = ctypes.c_void_p()
+        hr = method(dialog, 20, ctypes.POINTER(ctypes.c_void_p))(dialog, ctypes.byref(item))  # GetResult
+        if hr != 0 or not item:
+            return ""
+        try:
+            name = wintypes.LPWSTR()
+            hr = method(item, 5, wintypes.DWORD, ctypes.POINTER(wintypes.LPWSTR))(item, SIGDN_FILESYSPATH,
+                                                                                 ctypes.byref(name))  # GetDisplayName
+            if hr != 0 or not name:
+                return ""
+            value = name.value or ""
+            ole32.CoTaskMemFree(name)
+            return value
+        finally:
+            method(item, 2)(item)  # Release
+    finally:
+        method(dialog, 2)(dialog)  # Release
+
+
+def native_dialog(kind, title):
+    """Windows file (kind='file') or folder (kind='folder') dialog on its own STA thread. Returns '' if cancelled."""
+    import ctypes
+    result = {"path": ""}
+    owner = _launcher_hwnd()
+
+    def run():
+        ole32 = ctypes.windll.ole32
+        hr = ole32.CoInitializeEx(None, 0x2 | 0x4)  # STA, disable OLE1 DDE
+        try:
+            if kind == "folder":
+                try:
+                    result["path"] = _win_pick_folder(title, owner)
+                except Exception as error:
+                    core.debug_log("folder dialog (IFileOpenDialog) failed: %s" % error)
+                    result["path"] = _tk_dialog(kind, title)
+            else:
+                result["path"] = _win_open_file(title, owner)
+        except Exception as error:
+            core.debug_log("native dialog failed: %s" % error)
+            result["error"] = error
+        finally:
+            if hr in (0, 1):
+                ole32.CoUninitialize()
+
+    thread = threading.Thread(target=run, name="ur-file-dialog", daemon=True)
+    started = time.time()
+    thread.start()
+    thread.join()
+    core.debug_log("native %s dialog closed after %.1fs: %s" % (kind, time.time() - started, result["path"] or "-"))
+    if "error" in result:
+        return _tk_dialog(kind, title)
+    return result["path"]
+
+
+def _tk_dialog(kind, title):
+    try:
+        import tkinter
+        from tkinter import filedialog
+        root = tkinter.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        if kind == "folder":
+            chosen = filedialog.askdirectory(title=title)
+        else:
+            chosen = filedialog.askopenfilename(title=title, filetypes=[("Disc images", "*.iso *.ISO *.bin *.img"),
+                                                                        ("All files", "*.*")])
+        root.destroy()
+        return chosen or ""
+    except Exception as error:
+        core.debug_log("tk dialog failed: %s" % error)
+        return ""
+
+
 class Api:
     """Methods called from the page (window.pywebview.api.<name>, or POST /api/<name> in browser mode)."""
 
     def __init__(self, layout):
         self.layout = layout
-        self.window = None
+        self._window = None
         self.job = core.BuildJob()
         self.game_proc = None
         self.lock = threading.RLock()
@@ -90,24 +297,23 @@ class Api:
 
     # -- settings files ------------------------------------------------------------------------------------------
     def ensure_settings(self):
-        """Lets urban.exe write/complete the files once (--write-settings), else writes the default templates."""
+        """Writes the default config.ini / controls.ini templates when they are missing.
+
+        urban.exe writes (or completes) the same files with the same defaults when it starts, so the launcher does not
+        run "urban.exe --write-settings" here: starting the 79 MB game program made the first load slow on some PCs."""
         if self._settings_written:
             return
         self._settings_written = True
         lay = self.layout
-        if not lay.game_dir.exists():
-            return
-        exe = lay.exe
-        if exe.exists() and (not lay.config.exists() or not lay.controls.exists()):
-            try:
-                subprocess.run([str(exe), "--write-settings"], cwd=str(lay.game_dir), timeout=60,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception:
-                pass
-        if not lay.config.exists():
-            lay.config.write_bytes(core.DEFAULT_CONFIG.encode("utf-8"))  # keep LF, as urban.exe writes it
-        if not lay.controls.exists():
-            lay.controls.write_bytes(core.default_controls().encode("utf-8"))
+        try:
+            if not lay.game_dir.exists():
+                return
+            if not lay.config.exists():
+                lay.config.write_bytes(core.DEFAULT_CONFIG.encode("utf-8"))  # keep LF, as urban.exe writes it
+            if not lay.controls.exists():
+                lay.controls.write_bytes(core.default_controls().encode("utf-8"))
+        except OSError as error:
+            core.debug_log("could not write default settings: %s" % error)
 
     def config_doc(self):
         self.ensure_settings()
@@ -368,37 +574,29 @@ class Api:
 
     # -- dialogs and folders -------------------------------------------------------------------------------------
     def _dialog(self, kind, title, file_types=()):
-        if self.window is not None:
-            try:
-                import webview
-                dialog = webview.FileDialog.FOLDER if kind == "folder" else webview.FileDialog.OPEN
-                result = self.window.create_file_dialog(dialog, allow_multiple=False, file_types=file_types)
-                return str(result[0]) if result else ""
-            except AttributeError:
-                try:
-                    import webview
-                    dialog = webview.FOLDER_DIALOG if kind == "folder" else webview.OPEN_DIALOG
-                    result = self.window.create_file_dialog(dialog, allow_multiple=False, file_types=file_types)
-                    return str(result[0]) if result else ""
-                except Exception:
-                    return ""
-            except Exception:
-                return ""
-        # Browser mode: tkinter dialog when available.
+        core.debug_log("dialog %s: open" % kind)
+        if core.WINDOWS:
+            # Own STA thread + native dialog owned by the launcher window (see native_dialog).
+            with _dialog_lock:
+                chosen = native_dialog(kind, title)
+        elif self._window is not None and not core.WINDOWS:
+            chosen = self._pywebview_dialog(kind, file_types)
+        else:
+            chosen = _tk_dialog(kind, title)
+        core.debug_log("dialog %s: chosen %s" % (kind, chosen or "(cancelled)"))
+        return chosen
+
+    def _pywebview_dialog(self, kind, file_types=()):
         try:
-            import tkinter
-            from tkinter import filedialog
-            root = tkinter.Tk()
-            root.withdraw()
-            root.attributes("-topmost", True)
-            if kind == "folder":
-                chosen = filedialog.askdirectory(title=title)
-            else:
-                chosen = filedialog.askopenfilename(title=title, filetypes=[("Disc images", "*.iso *.ISO *.bin *.img"),
-                                                                            ("All files", "*.*")])
-            root.destroy()
-            return chosen or ""
-        except Exception:
+            import webview
+            try:
+                dialog = webview.FileDialog.FOLDER if kind == "folder" else webview.FileDialog.OPEN
+            except AttributeError:
+                dialog = webview.FOLDER_DIALOG if kind == "folder" else webview.OPEN_DIALOG
+            result = self._window.create_file_dialog(dialog, allow_multiple=False, file_types=file_types)
+            return str(result[0]) if result else ""
+        except Exception as error:
+            core.debug_log("pywebview dialog failed: %s" % error)
             return ""
 
     def pick_iso(self):
@@ -446,6 +644,11 @@ class Api:
         return {"ok": False}
 
     # -- play ----------------------------------------------------------------------------------------------------
+    def debug_log(self, message):
+        """The page reports slow or failed calls here (launcher_debug.log)."""
+        core.debug_log("page: %s" % str(message)[:500])
+        return {"ok": True}
+
     def game_running(self):
         return self.game_proc is not None and self.game_proc.poll() is None
 
@@ -467,7 +670,8 @@ class Api:
             return {"ok": False, "needs_modded": True,
                     "error": "This is a modded / Redux disc. Turn on \"Allow Modded / Redux ISOs\" in the Mods tab."}
         try:
-            self.game_proc = subprocess.Popen([str(exe)], cwd=str(lay.game_dir))
+            flags = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if core.WINDOWS else {}
+            self.game_proc = subprocess.Popen([str(exe)], cwd=str(lay.game_dir), stdin=subprocess.DEVNULL, **flags)
         except Exception as error:
             return {"ok": False, "error": "Could not start the game: %s" % error}
         return {"ok": True}
@@ -537,6 +741,33 @@ class Api:
 # Browser fallback (no pywebview): serves ui/ and forwards POST /api/<method>.
 # ---------------------------------------------------------------------------------------------------------------
 
+def _logged(name, func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        started = time.time()
+        core.debug_log("call %s start" % name)
+        try:
+            return func(*args, **kwargs)
+        except Exception as error:
+            core.debug_log("call %s failed: %r" % (name, error))
+            raise
+        finally:
+            took = time.time() - started
+            core.debug_log("call %s end %.2fs%s" % (name, took, " (SLOW)" if took > 2 else ""))
+    return wrapper
+
+
+def install_api_logging(api):
+    """Wraps the API methods of this instance so every call is timed in launcher_debug.log."""
+    for name in dir(api):
+        if name.startswith("_") or name == "debug_log":
+            continue
+        attr = getattr(api, name)
+        if callable(attr):
+            setattr(api, name, _logged(name, attr))
+    return api
+
+
 PUBLIC = {name for name in dir(Api) if not name.startswith("_") and callable(getattr(Api, name))}
 
 
@@ -591,13 +822,15 @@ def main(argv=None):
         print(repr(layout))
         return 0
     api = Api(layout)
+    core.debug_log("=== launcher start: %s, layout %r" % (sys.executable, layout))
+    install_api_logging(api)
     if not args.browser:
         try:
             import webview
         except ImportError:
             webview = None
         if webview is not None:
-            api.window = webview.create_window(
+            api._window = webview.create_window(
                 "Urban Reign PC (Fork launcher v%s)" % core.LAUNCHER_VERSION, str(ui_folder() / "index.html"),
                 js_api=api, width=1180, height=800, min_size=(900, 620), background_color="#0f1115")
             webview.start()

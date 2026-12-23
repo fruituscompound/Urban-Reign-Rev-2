@@ -9,6 +9,9 @@ controls.ini next to urban.exe.
     python launcher/winlator_launcher.py [--game-dir DIR]
 """
 import argparse
+import queue
+import threading
+import time
 import sys
 from pathlib import Path
 
@@ -36,7 +39,7 @@ TEXT = {
         "open_guide": "Open WINLATOR_ANDROID.md",
         "dll_mods": "Mods (.dll)", "pnach": "Patches (.pnach)", "fork": "Fork modding options",
         "allow_modded": "Allow Modded / Redux ISOs", "overrides": "Enable loose-file overrides",
-        "no_mods": "No mods found in the mods folder.", "refresh": "Refresh",
+        "no_mods": "No mods found in the mods folder.", "refresh": "Refresh", "loading": "Loading…",
         "multitap1": "Multitap on port 1 (players 6, 7 and 8)", "multitap2": "Multitap on port 2 (players 3, 4 and 5)",
         "sdl": "Modern controller support (vibration)", "player": "Player", "connected": "This player is connected",
         "device": "Controller used", "deadzone": "Stick dead zone (%)", "vibration": "Vibration",
@@ -68,7 +71,7 @@ TEXT = {
         "open_guide": "Abrir WINLATOR_ANDROID.md",
         "dll_mods": "Mods (.dll)", "pnach": "Patches (.pnach)", "fork": "Opções de modding do fork",
         "allow_modded": "Permitir ISOs modificadas / Redux", "overrides": "Ativar overrides de arquivos soltos",
-        "no_mods": "Nenhum mod encontrado na pasta de mods.", "refresh": "Atualizar",
+        "no_mods": "Nenhum mod encontrado na pasta de mods.", "refresh": "Atualizar", "loading": "Carregando…",
         "multitap1": "Multitap na porta 1 (jogadores 6, 7 e 8)", "multitap2": "Multitap na porta 2 (jogadores 3, 4 e 5)",
         "sdl": "Suporte moderno a controles (vibração)", "player": "Jogador", "connected": "Este jogador está conectado",
         "device": "Controle usado", "deadzone": "Zona morta do analógico (%)", "vibration": "Vibração",
@@ -192,7 +195,7 @@ def build_gui(api, lang="en"):
         state["lang"] = new
         lang_var.set(new)
         rebuild_texts()
-        refresh()
+        refresh_async()
 
     ttk.Button(header, text="PT-BR", width=6, command=lambda: set_lang("pt")).pack(side="right", padx=2)
     ttk.Button(header, text="EN", width=4, command=lambda: set_lang("en")).pack(side="right", padx=2)
@@ -247,14 +250,23 @@ def build_gui(api, lang="en"):
     open_mods_btn.pack(side="left")
 
     def browse_iso():
-        chosen = filedialog.askopenfilename(parent=root, title=t("iso"),
-                                            filetypes=[("Disc images", "*.iso *.ISO *.bin *.img"), ("All files", "*.*")])
+        if state.get("dialog"):
+            return
+        state["dialog"] = True
+        core.debug_log("winlator: ISO dialog open")
+        try:
+            chosen = filedialog.askopenfilename(parent=root, title=t("iso"),
+                                                filetypes=[("Disc images", "*.iso *.ISO *.bin *.img"),
+                                                           ("All files", "*.*")])
+        finally:
+            state["dialog"] = False
+        core.debug_log("winlator: ISO dialog closed: %s" % (chosen or "(cancelled)"))
         if not chosen:
             return
         r = api.set_iso(chosen)
         if not r.get("ok"):
             messagebox.showwarning(t("title"), r.get("error", ""), parent=root)
-        refresh()
+        refresh_async()
 
     iso_browse.configure(command=browse_iso)
 
@@ -262,13 +274,13 @@ def build_gui(api, lang="en"):
         r = api.play()
         if not r.get("ok"):
             messagebox.showwarning(t("title"), r.get("error", ""), parent=root)
-        refresh()
+        refresh_async()
 
     play_btn.configure(command=do_play)
 
     def do_preset():
         r = api.apply_winlator_preset()
-        refresh()
+        refresh_async()
         messagebox.showinfo(t("title"), t("preset_done").format(n=len(r.get("changes", []))), parent=root)
 
     preset_btn.configure(command=do_preset)
@@ -409,7 +421,7 @@ def build_gui(api, lang="en"):
     mods_top.pack(fill="x")
     dll_title = ttk.Label(mods_top, style="Head.TLabel")
     dll_title.pack(side="left")
-    refresh_btn = ttk.Button(mods_top, command=lambda: refresh())
+    refresh_btn = ttk.Button(mods_top, command=lambda: refresh_async())
     refresh_btn.pack(side="right")
     dll_frame = ttk.Frame(tab_mods)
     dll_frame.pack(fill="x", pady=4)
@@ -427,7 +439,7 @@ def build_gui(api, lang="en"):
                 return
             api.set_config("Mods", key, "1" if var.get() else "0")
             saved()
-            refresh()
+            refresh_async()
         return changed
 
     allow_chk = ttk.Checkbutton(tab_mods, variable=allow_var, command=fork_toggle("AllowModdedDisc", allow_var))
@@ -510,7 +522,7 @@ def build_gui(api, lang="en"):
             return
         api.set_device(state["pad"], device_var.get())
         saved()
-        refresh()
+        refresh_async()
     device_combo.bind("<<ComboboxSelected>>", device_changed)
     dz_label = ttk.Label(opt_row)
     dz_label.pack(side="left")
@@ -545,7 +557,7 @@ def build_gui(api, lang="en"):
     preset_buttons = {}
     for name in ("keyboard", "gamepad", "reset"):
         b = ttk.Button(preset_row2, command=lambda name=name: (api.apply_preset(state["pad"], name, device_var.get()),
-                                                              saved(), refresh()))
+                                                              saved(), refresh_async()))
         b.pack(side="left", padx=(0, 6))
         preset_buttons[name] = b
 
@@ -585,7 +597,7 @@ def build_gui(api, lang="en"):
             values = [v for v in values[:3] if v] + extra
             api.set_bindings(state["pad"], button, values)
             saved()
-            refresh()
+            refresh_async()
 
     def edit_cell(event):
         close_editor()
@@ -618,9 +630,9 @@ def build_gui(api, lang="en"):
 
     def select_pad(n):
         state["pad"] = n
-        refresh()
+        refresh_async()
 
-    # ---------------------------------------------------------------- text + refresh
+    # ---------------------------------------------------------------- text + refresh_async
     def rebuild_texts():
         root.title(t("title"))
         title_label.configure(text=t("title"))
@@ -674,8 +686,61 @@ def build_gui(api, lang="en"):
         tree.heading("b2", text=t("binding2"))
         tree.heading("b3", text=t("binding3"))
 
+    refresh_async_job = {"running": False, "again": False}
+    refresh_results = queue.Queue()
+
+    def poll_refresh_results():
+        """Runs on the Tk thread: applies results read by the worker thread."""
+        try:
+            while True:
+                s, took = refresh_results.get_nowait()
+                refresh_async_job["running"] = False
+                status_var.set("")
+                if s is not None:
+                    try:
+                        apply_state(s)
+                    except Exception as error:
+                        core.debug_log("winlator: drawing the state failed: %r" % error)
+                if refresh_async_job["again"]:
+                    refresh_async_job["again"] = False
+                    refresh_async()
+        except queue.Empty:
+            pass
+        try:
+            root.after(50, poll_refresh_results)
+        except Exception:
+            pass  # window closed
+
+    def refresh_async():
+        """Reads the settings in a background thread; the Tk thread applies them (the window stays responsive).
+
+        The worker never calls Tk itself (Tk is not thread-safe, especially the Windows build used by Wine)."""
+        if refresh_async_job["running"]:
+            refresh_async_job["again"] = True
+            return
+        refresh_async_job["running"] = True
+        status_var.set(t("loading"))
+
+        def work():
+            started = time.time()
+            try:
+                s = api.get_state()
+            except Exception as error:
+                core.debug_log("winlator: get_state failed: %r" % error)
+                s = None
+            took = time.time() - started
+            if took > 2:
+                core.debug_log("winlator: get_state took %.1fs" % took)
+            refresh_results.put((s, took))
+
+        threading.Thread(target=work, name="ur-refresh", daemon=True).start()
+
+    root.after(50, poll_refresh_results)
+
     def refresh():
-        s = api.get_state()
+        apply_state(api.get_state())
+
+    def apply_state(s):
         state["loading"] = True
         try:
             iso = s["iso"]
@@ -746,8 +811,8 @@ def build_gui(api, lang="en"):
             state["loading"] = False
 
     rebuild_texts()
-    refresh()
-    root._ur = {"refresh": refresh, "set_lang": set_lang, "state": state, "play": do_play, "preset": do_preset,
+    root._ur = {"refresh_async": refresh_async, "refresh": refresh, "set_lang": set_lang, "state": state,
+                "play": do_play, "preset": do_preset,
                 "tree": tree, "notebook": notebook}
     return root
 
@@ -759,7 +824,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     layout = core.detect_layout(override=args.game_dir)
     api = WinlatorApi(layout)
+    core.debug_log("=== Winlator launcher start: %s, layout %r" % (sys.executable, layout))
     root = build_gui(api, args.lang)
+    root.after(0, root._ur["refresh_async"])  # the window is drawn first; settings load in the background
     root.mainloop()
     return 0
 

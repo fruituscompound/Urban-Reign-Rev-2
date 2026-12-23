@@ -158,11 +158,55 @@ const t = (k, vars) => {
 };
 const truthy = (v) => ["1", "true", "yes", "on"].includes(String(v).trim().toLowerCase());
 
+// Calls never block the page: they are promises, time-limited, and slow ones are written to launcher_debug.log.
+const API_TIMEOUT_MS = { pick_iso: 0, pick_folder: 0, prerequisites: 90000, start_build: 60000 };  // 0 = no limit (dialogs)
+const pendingCalls = {};
 async function api(name, ...args) {
-  if (window.pywebview && window.pywebview.api && window.pywebview.api[name]) return window.pywebview.api[name](...args);
-  const r = await fetch("/api/" + name, { method: "POST", body: JSON.stringify(args) });
-  return r.json();
+  const started = performance.now();
+  pendingCalls[name] = (pendingCalls[name] || 0) + 1;
+  updateBusy();
+  try {
+    let call;
+    if (window.pywebview && window.pywebview.api && window.pywebview.api[name]) call = Promise.resolve(window.pywebview.api[name](...args));
+    else call = fetch("/api/" + name, { method: "POST", body: JSON.stringify(args) }).then((r) => r.json());
+    const limit = API_TIMEOUT_MS[name] === undefined ? 30000 : API_TIMEOUT_MS[name];
+    if (!limit) return await call;
+    let timer;
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(name + " timed out")), limit); });
+    try { return await Promise.race([call, timeout]); } finally { clearTimeout(timer); }
+  } catch (e) {
+    reportDebug(name + " failed: " + (e && e.message ? e.message : e));
+    throw e;
+  } finally {
+    pendingCalls[name] -= 1;
+    const took = performance.now() - started;
+    if (took > 2000) reportDebug(name + " took " + Math.round(took) + " ms");
+    updateBusy();
+  }
 }
+function reportDebug(message) {
+  try {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.debug_log) window.pywebview.api.debug_log(String(message));
+    else if (location.protocol !== "file:") fetch("/api/debug_log", { method: "POST", body: JSON.stringify([String(message)]) }).catch(() => {});
+  } catch (e) { /* logging must never break the page */ }
+}
+let busyTimer = null;
+function updateBusy() {
+  const busy = Object.values(pendingCalls).some((n) => n > 0);
+  clearTimeout(busyTimer);
+  if (busy) busyTimer = setTimeout(() => document.body.classList.add("busy"), 250);  // only show if it takes a moment
+  else document.body.classList.remove("busy");
+}
+
+// The tabs are plain page elements: switch right away, before the backend has answered anything.
+function showTab(name) {
+  $$("#tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+  $$(".tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + name));
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("#tabs button");
+  if (b) showTab(b.dataset.tab);
+});
 function ready() {
   return new Promise((resolve) => {
     if (window.pywebview) return resolve();
@@ -193,9 +237,24 @@ function applyLanguage() {
   }
 }
 
-async function refresh() {
-  state = await api("get_state");
-  renderAll();
+let refreshPromise = null;
+let refreshAgain = false;
+function refresh() {
+  // One refresh at a time; a refresh asked while one is running is done once more afterwards.
+  if (refreshPromise) { refreshAgain = true; return refreshPromise; }
+  refreshPromise = (async () => {
+    try {
+      const s = await api("get_state");
+      state = s;
+      renderAll();
+    } catch (e) {
+      toast(String(e && e.message ? e.message : e), true);
+    } finally {
+      refreshPromise = null;
+      if (refreshAgain) { refreshAgain = false; refresh(); }
+    }
+  })();
+  return refreshPromise;
 }
 
 function renderAll() {
@@ -531,20 +590,28 @@ async function pollBuild() {
 // ---------------------------------------------------------------- Events
 function bindEvents() {
   $$("#tabs button").forEach((b) => b.addEventListener("click", () => {
-    $$("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
-    $$(".tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + b.dataset.tab));
+    showTab(b.dataset.tab);  // instant; the refresh below runs in the background
     if (b.dataset.tab === "build") checkPrereqs();
-    if (b.dataset.tab === "mods" || b.dataset.tab === "game") refresh();
+    else refresh();
   }));
   $$(".lang button").forEach((b) => b.addEventListener("click", () => {
     lang = b.dataset.lang; localStorage.setItem("ur_lang", lang); applyLanguage();
   }));
 
+  let browsing = false;
   const browseIso = async () => {
-    const r = await api("pick_iso");
-    if (r.cancelled) return;
-    if (!r.ok) toast(r.error || "", true);
-    await refresh();
+    if (browsing) return;  // a dialog is already open
+    browsing = true;
+    try {
+      const r = await api("pick_iso");
+      if (r.cancelled) return;
+      if (!r.ok) toast(r.error || "", true);
+      refresh();
+    } catch (e) {
+      toast(String(e && e.message ? e.message : e), true);
+    } finally {
+      browsing = false;
+    }
   };
   $("#iso-browse").addEventListener("click", browseIso);
   $("#build-iso-browse").addEventListener("click", browseIso);
@@ -646,10 +713,21 @@ function bindEvents() {
   $("#build-cancel").addEventListener("click", () => api("cancel_build"));
 }
 
+let bound = false;
+function bindOnce() {
+  if (bound) return;
+  bound = true;
+  bindEvents();
+}
+// Bind the buttons as soon as the backend bridge exists; never keep the page waiting without the buttons.
+window.addEventListener("pywebviewready", bindOnce, { once: true });
+if (location.protocol !== "file:" || window.pywebview) bindOnce();
+setTimeout(bindOnce, 1500);
+
 (async function main() {
   await ready();
-  bindEvents();
-  state = await api("get_state");
+  bindOnce();
   applyLanguage();
-  $("#footer-text").textContent = t("footer", { v: state.launcher.version, a: state.launcher.author });
+  await refresh();  // loads in the background; the tabs already work
+  if (state) $("#footer-text").textContent = t("footer", { v: state.launcher.version, a: state.launcher.author });
 })();

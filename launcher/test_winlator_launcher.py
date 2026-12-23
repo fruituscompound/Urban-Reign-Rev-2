@@ -130,6 +130,8 @@ class TestGui(TempGame):
         try:
             root.update()
             ur = root._ur
+            ur["refresh"]()  # startup loads the settings in the background; load them now for the checks
+            root.update()
             self.assertEqual(len(ur["notebook"].tabs()), 4)
             self.assertEqual(len(ur["tree"].get_children()), len(core.BUTTON_KEYS))
             ur["set_lang"]("pt")
