@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean --windowed --onefile --name "Urban Reign" --copy-metadata pywebview `
-            --icon "launcher/ui/img/icon.ico" --add-data "launcher/ui;ui" `
+            --icon "$PWD/launcher/ui/img/icon.ico" --add-data "$PWD/launcher/ui;ui" `
             --distpath build/launchers/regular --workpath build/launchers/work-regular --specpath build/launchers `
             launcher/urban_launcher.py
           if ($LASTEXITCODE -ne 0) { throw "regular launcher build failed" }
@@ -51,7 +51,7 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean --windowed --onefile --name "Urban Reign Winlator" `
-            --icon "launcher/ui/img/icon.ico" --add-data "launcher/winlator;winlator" `
+            --icon "$PWD/launcher/ui/img/icon.ico" --add-data "$PWD/launcher/winlator;winlator" `
             --exclude-module webview --exclude-module clr --exclude-module pythonnet --exclude-module clr_loader `
             --exclude-module bottle --exclude-module proxy_tools `
             --distpath build/launchers/winlator --workpath build/launchers/work-winlator --specpath build/launchers `
