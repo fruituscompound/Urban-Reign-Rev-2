@@ -105,9 +105,9 @@ class Api:
             except Exception:
                 pass
         if not lay.config.exists():
-            lay.config.write_text(core.DEFAULT_CONFIG, encoding="utf-8")
+            lay.config.write_bytes(core.DEFAULT_CONFIG.encode("utf-8"))  # keep LF, as urban.exe writes it
         if not lay.controls.exists():
-            lay.controls.write_text(core.default_controls(), encoding="utf-8")
+            lay.controls.write_bytes(core.default_controls().encode("utf-8"))
 
     def config_doc(self):
         self.ensure_settings()

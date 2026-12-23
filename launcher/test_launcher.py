@@ -69,7 +69,7 @@ class TestConfig(TempGame):
 
     def test_config_keys_preserve_comments_and_unknown(self):
         text = core.DEFAULT_CONFIG + "\n[Custom]\nMyKey=42\n"
-        (self.game / "config.ini").write_text(text, encoding="utf-8")
+        (self.game / "config.ini").write_bytes((text).encode("utf-8"))
         api = self.api
         self.assertTrue(api.set_config("Game", "Iso", r"D:\Games\Urban Reign (USA).iso")["ok"])
         api.set_config("Mods", "Dlls", "MovesetChanger;Rebalanced")
@@ -100,14 +100,14 @@ class TestConfig(TempGame):
         self.assertEqual(doc.get("Video", "FXAA"), "1")
 
     def test_commented_runtime_key_is_uncommented_not_duplicated(self):
-        (self.game / "config.ini").write_text(core.DEFAULT_CONFIG, encoding="utf-8")
+        (self.game / "config.ini").write_bytes((core.DEFAULT_CONFIG).encode("utf-8"))
         doc = core.IniDocument.load(self.game / "config.ini")
         doc.set("Runtime", "PS2X_MTVU", "0")
         self.assertIn("\nPS2X_MTVU=0\n", doc.text())
         self.assertNotIn("#PS2X_MTVU", doc.text())
 
     def test_missing_section_and_key_are_added(self):
-        (self.game / "config.ini").write_text("[Video]\nFXAA=1\n", encoding="utf-8")
+        (self.game / "config.ini").write_bytes(("[Video]\nFXAA=1\n").encode("utf-8"))
         self.api.set_config("Mods", "Dlls", "Rebalanced")
         doc = core.IniDocument.load(self.game / "config.ini")
         self.assertEqual(doc.get("Mods", "Dlls"), "Rebalanced")
@@ -117,7 +117,7 @@ class TestConfig(TempGame):
         self.assertFalse(self.api.set_config("Video", "NotAKey", "1")["ok"])
 
     def test_mod_toggle_keeps_order(self):
-        (self.game / "config.ini").write_text(core.DEFAULT_CONFIG, encoding="utf-8")
+        (self.game / "config.ini").write_bytes((core.DEFAULT_CONFIG).encode("utf-8"))
         api = self.api
         api.toggle_mod("dll", "CoopTool", True)
         api.toggle_mod("dll", "MovesetChanger", True)
@@ -182,7 +182,7 @@ class TestControls(TempGame):
 
     def test_unknown_lines_kept(self):
         text = core.default_controls().replace("[Pad1]\n", "[Pad1]\nMyUnknown = 5\n") + "\n[Extra]\nFoo = bar\n"
-        (self.game / "controls.ini").write_text(text, encoding="utf-8")
+        (self.game / "controls.ini").write_bytes((text).encode("utf-8"))
         self.api.set_bindings(1, "Start", ["Keyboard/P"])
         out = (self.game / "controls.ini").read_text(encoding="utf-8")
         self.assertIn("MyUnknown = 5", out)
@@ -235,15 +235,15 @@ class TestMods(TempGame):
         mods = self.game / "mods"
         (mods / "MovesetChanger").mkdir(parents=True)
         (mods / "MovesetChanger" / ("MovesetChanger" + core.LIB_EXT)).write_bytes(b"x")
-        (mods / "MovesetChanger" / "mod.json").write_text(
+        (mods / "MovesetChanger" / "mod.json").write_bytes((
             '{"name": "Moveset Changer", "version": "0.4", "author": "Suco de Fruta/FruitusMaximus",'
-            ' "description": "Swap movesets.", "description_pt": "Troca movesets."}', encoding="utf-8")
+            ' "description": "Swap movesets.", "description_pt": "Troca movesets."}').encode("utf-8"))
         (mods / "NoJson").mkdir()
         (mods / "NoJson" / ("NoJson" + core.LIB_EXT)).write_bytes(b"x")
         (mods / "NotAMod").mkdir()
-        (mods / "NotAMod" / "readme.txt").write_text("x")
-        (mods / "coop.pnach").write_text("gametitle=Co-op Story\nauthor=Someone\n", encoding="utf-8")
-        (mods / "plain.PNACH").write_text("patch=1,EE,0,word,0\n", encoding="utf-8")
+        (mods / "NotAMod" / "readme.txt").write_bytes(("x").encode("utf-8"))
+        (mods / "coop.pnach").write_bytes(("gametitle=Co-op Story\nauthor=Someone\n").encode("utf-8"))
+        (mods / "plain.PNACH").write_bytes(("patch=1,EE,0,word,0\n").encode("utf-8"))
         found = core.scan_mods(mods)
         ids = [m["id"] for m in found["dll"]]
         self.assertEqual(ids, ["MovesetChanger", "NoJson"])
@@ -264,8 +264,8 @@ class TestMods(TempGame):
     def test_overrides_count(self):
         (self.game / "overrides" / "DVD000").mkdir(parents=True)
         (self.game / "overrides" / "DVD001" / "sub").mkdir(parents=True)
-        (self.game / "overrides" / "DVD000" / "a.vmd").write_text("x")
-        (self.game / "overrides" / "DVD001" / "sub" / "b.bin").write_text("x")
+        (self.game / "overrides" / "DVD000" / "a.vmd").write_bytes(("x").encode("utf-8"))
+        (self.game / "overrides" / "DVD001" / "sub" / "b.bin").write_bytes(("x").encode("utf-8"))
         counts = core.count_overrides(core.override_roots(self.layout, ""))
         self.assertEqual((counts["DVD000"], counts["DVD001"], counts["total"]), (1, 1, 2))
 
@@ -310,7 +310,8 @@ class TestIsoApi(TempGame):
 
 class TestLayout(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="ur-layout-"))
+        # resolve(): on Windows the temp folder can be an 8.3 short name (RUNNER~1) while detect_layout resolves it.
+        self.tmp = Path(tempfile.mkdtemp(prefix="ur-layout-")).resolve()
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -333,7 +334,7 @@ class TestLayout(unittest.TestCase):
         repo = self.tmp / "urban-reign-fork"
         (repo / "launcher").mkdir(parents=True)
         (repo / "src").mkdir()
-        (repo / "build.py").write_text("")
+        (repo / "build.py").write_bytes(b"")
         lay = core.detect_layout(repo / "launcher")
         self.assertEqual(lay.repo_root, repo)
         self.assertEqual(lay.kind, "repo")

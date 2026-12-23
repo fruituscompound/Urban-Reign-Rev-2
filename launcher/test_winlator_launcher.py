@@ -30,8 +30,8 @@ class TempGame(unittest.TestCase):
         self.game = self.tmp / "game"
         (self.game / "mods" / "CoopTool").mkdir(parents=True)
         (self.game / "mods" / "CoopTool" / ("CoopTool" + core.LIB_EXT)).write_bytes(b"x")
-        (self.game / "mods" / "CoopTool" / "mod.json").write_text('{"name": "CoopTool", "version": "1.3.0"}')
-        (self.game / "mods" / "coop.pnach").write_text("gametitle=Co-op\n")
+        (self.game / "mods" / "CoopTool" / "mod.json").write_bytes(('{"name": "CoopTool", "version": "1.3.0"}').encode("utf-8"))
+        (self.game / "mods" / "coop.pnach").write_bytes(("gametitle=Co-op\n").encode("utf-8"))
         self.layout = core.Layout(self.game, None, "release", HERE)
         self.api = winlator_launcher.WinlatorApi(self.layout)
 
@@ -55,7 +55,7 @@ class TestPreset(TempGame):
     def test_apply_preset_keeps_iso_mods_and_comments(self):
         text = core.DEFAULT_CONFIG.replace("Iso=\n", "Iso=D:\\Urban Reign (USA).iso\n", 1) \
             .replace("Dlls=\n", "Dlls=MovesetChanger;Rebalanced\n", 1).replace("Enabled=\n", "Enabled=coop.pnach\n", 1)
-        (self.game / "config.ini").write_text(text + "\n[Custom]\nMine=1\n", encoding="utf-8")
+        (self.game / "config.ini").write_bytes((text + "\n[Custom]\nMine=1\n").encode("utf-8"))
         result = self.api.apply_winlator_preset()
         self.assertTrue(result["ok"])
         self.assertGreater(len(result["changes"]), 0)
