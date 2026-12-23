@@ -8,35 +8,36 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 include(FetchContent)
+set(FETCHCONTENT_QUIET FALSE)
+find_package(Git QUIET)
 
-FetchContent_Declare(
-    elfio
-    GIT_REPOSITORY https://github.com/serge1/ELFIO.git
-    GIT_TAG Release_3.12
-    GIT_SHALLOW TRUE
-)
+macro(_ps2recomp_declare name repo tag)
+    if(Git_FOUND)
+        FetchContent_Declare(
+            ${name}
+            GIT_REPOSITORY "https://github.com/${repo}.git"
+            GIT_TAG "${tag}"
+            GIT_SHALLOW TRUE
+        )
+    else()
+        FetchContent_Declare(
+            ${name}
+            URL "https://github.com/${repo}/archive/refs/tags/${tag}.tar.gz"
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        )
+    endif()
+endmacro()
+
+_ps2recomp_declare(elfio "serge1/ELFIO" "Release_3.12")
 FetchContent_MakeAvailable(elfio)
 
-FetchContent_Declare(
-    toml11
-    GIT_REPOSITORY https://github.com/ToruNiina/toml11.git
-    GIT_TAG v4.4.0
-)
+_ps2recomp_declare(toml11 "ToruNiina/toml11" "v4.4.0")
 FetchContent_MakeAvailable(toml11)
 
-FetchContent_Declare(
-    fmt
-    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-    GIT_TAG 12.1.0
-)
+_ps2recomp_declare(fmt "fmtlib/fmt" "12.1.0")
 FetchContent_MakeAvailable(fmt)
- 
-FetchContent_Declare(
-    libdwarf
-    GIT_REPOSITORY https://github.com/davea42/libdwarf-code.git
-    GIT_TAG v2.2.0
-    GIT_SHALLOW TRUE
-)
+
+_ps2recomp_declare(libdwarf "davea42/libdwarf-code" "v2.2.0")
 
 set(BUILD_DWARFDUMP    OFF CACHE BOOL "" FORCE)
 set(BUILD_DWARFEXAMPLE OFF CACHE BOOL "" FORCE)
@@ -49,11 +50,7 @@ FetchContent_MakeAvailable(libdwarf)
 
 set(LIBDWARF_INCLUDE_DIR "${libdwarf_SOURCE_DIR}/src/lib/libdwarf")
 
-FetchContent_Declare(
-    rabbitizer
-    GIT_REPOSITORY https://github.com/Decompollaborate/rabbitizer.git
-    GIT_TAG 1.14.3
-)
+_ps2recomp_declare(rabbitizer "Decompollaborate/rabbitizer" "1.14.3")
 FetchContent_MakeAvailable(rabbitizer)
 
 if (NOT TARGET rabbitizer)

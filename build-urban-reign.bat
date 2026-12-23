@@ -44,29 +44,31 @@ if not defined PY_CMD (
 )
 echo [OK] Python: %PY_CMD%
 
-:: 3. Auto-detect Visual Studio 2022 if VSROOT is not already set
+:: 3. Auto-detect Visual Studio (2026 / 2022 / Build Tools) if VSROOT is not already set
 if not defined VSROOT (
     set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
     if exist "!VSWHERE!" (
-        for /f "usebackq delims=" %%I in (`"!VSWHERE!" -version "[17.0,18.0)" -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath -latest 2^>nul`) do (
+        for /f "usebackq delims=" %%I in (`"!VSWHERE!" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2^>nul`) do (
             if not defined VSROOT set "VSROOT=%%I"
         )
     )
 )
 if not defined VSROOT (
-    for %%E in (Community Professional Enterprise BuildTools) do (
-        if not defined VSROOT (
-            if exist "%ProgramFiles%\Microsoft Visual Studio\2022\%%E\VC\Auxiliary\Build\vcvars64.bat" (
-                set "VSROOT=%ProgramFiles%\Microsoft Visual Studio\2022\%%E"
+    for %%V in (18 2022) do (
+        for %%E in (Community Professional Enterprise BuildTools) do (
+            if not defined VSROOT (
+                if exist "%ProgramFiles%\Microsoft Visual Studio\%%V\%%E\VC\Auxiliary\Build\vcvars64.bat" (
+                    set "VSROOT=%ProgramFiles%\Microsoft Visual Studio\%%V\%%E"
+                )
             )
         )
     )
 )
 if not defined VSROOT (
-    echo [ERROR] Visual Studio 2022 with C++ Desktop Development was not found.
-    echo Install Visual Studio 2022 ^(Community or Build Tools^) with the
+    echo [ERROR] Visual Studio 2026/2022 with C++ Desktop Development was not found.
+    echo Install Visual Studio Community ^(2026 or 2022^) with the
     echo "Desktop development with C++" workload ^(including CMake tools^),
-    echo or set VSROOT to your VS 2022 installation folder.
+    echo or set VSROOT to your Visual Studio installation folder.
     goto :fail
 )
 echo [OK] Visual Studio: "%VSROOT%"

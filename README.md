@@ -31,7 +31,8 @@ as a Windows and Linux program, instead of being emulated. The graphics use PCSX
 Vulkan on Linux), so you get high internal resolutions, texture filters and HD texture packs.
 
 - 60 FPS (progressive scan), including 8-fighter brawls
-- Real widescreen (16:9, the camera shows more of the scene) or the original 4:3
+- Real widescreen (16:9) and ultrawide (21:9 / custom Hor+ camera) via hybrid decomp overrides, with configurable `FovScale`, `HudUltrawide` (`corners` / `safezone` / `stretch`), and `HudScale` (or the original 4:3)
+- **Mod SDK v5** (ABI-compatible with v1–v4): extended ImGui widgets, 2D HUD overlays, chained function hooks, input capture, time-scale / frame-step, inter-mod service bus, post-processing layers, runtime AFS overrides, `call_guest_function`, 128-bit/VU0 registers, and hot-reload
 - 1x to 8x internal resolution, FXAA, sharpening, TV shaders
 - HD texture packs (PCSX2 format)
 - Xbox, PlayStation and other controllers, with vibration; multitap for up to 8 players
@@ -262,11 +263,11 @@ Este é um **fork do port nativo para PC** de *Urban Reign* — o clássico da p
 ### Principais Recursos
 
 - **60 FPS cravados** (progressive scan), inclusive nas brigas com **até 8 jogadores**
-- **Widescreen real (16:9)** ou o formato clássico 4:3
+- **Widescreen real (16:9) e ultrawide (21:9 / proporções customizadas Hor+)** via overrides híbridos de decomp, com `FovScale`, `HudUltrawide` (`corners` / `safezone` / `stretch`) e `HudScale` configuráveis (ou o formato clássico 4:3)
 - **Resolução interna de 1x a 8x**, FXAA, nitidez, shaders de TV e **pacotes de texturas em HD** (formato PCSX2)
 - **Controles de Xbox, PlayStation e genéricos** com vibração e multitap para até 8 jogadores
 - **Memory Card e save states rápidos (F5 / F9)**
-- **Suporte ao Urban Reign Redux e melhorias do fork:** carregamento de ISOs modificadas (`AllowModdedDisc`), substituição de arquivos soltos, expansão de memória EE e recursos extras para mods
+- **Suporte ao Urban Reign Redux e Mod SDK v5:** carregamento de ISOs modificadas (`AllowModdedDisc`), substituição de arquivos soltos e AFS em runtime, expansão de memória EE, widgets ImGui avançados, HUD 2D livre, encadeamento real de hooks, captura de input, controle de tempo, service bus entre mods, pós-processamento, `call_guest_function`, registradores 128-bit/VU0 e hot-reload
 
 ### Como Instalar e Jogar
 

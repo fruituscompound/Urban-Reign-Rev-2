@@ -1,8 +1,9 @@
 """The launcher's exe and the release ZIP (python build.py launcher / python build.py release).
 
-The launcher (launcher/, Urban Reign.exe) is thiagordsfx's own closed-source program and is not in the repository
-(.gitignore): `release` puts its exe in when it is there (built from launcher/, or URBAN_LAUNCHER_EXE=<exe>), and
-otherwise makes the release without it (urban.exe runs on its own).
+The launcher (launcher/, Urban Reign.exe) is the open-source fork launcher by Suco de Fruta/FruitusMaximus, based on the
+structure of thiagordsfx's launcher: `release` puts its exe in when it is there (built from launcher/, or
+URBAN_LAUNCHER_EXE=<exe>), and otherwise makes the release without it (urban.exe runs on its own).
+URBAN_SKIP_LAUNCHER=1 makes the release without it.
 
 Release layout (what goes in the GitHub release):
   UrbanReignPC-<version>/
@@ -157,8 +158,12 @@ def make_release() -> int:
         print("urban.exe is not built: run the Build option first.")
         return 1
     launcher_exe = Path(os.environ.get("URBAN_LAUNCHER_EXE") or LAUNCHER_EXE)
-    if not launcher_exe.exists() and (LAUNCHER / "urban_launcher.py").exists() and build_launcher():
+    # URBAN_SKIP_LAUNCHER=1 (GitHub Actions: build_launcher off): release without the launcher.
+    skip_launcher = os.environ.get("URBAN_SKIP_LAUNCHER", "") not in ("", "0")
+    if not skip_launcher and not launcher_exe.exists() and (LAUNCHER / "urban_launcher.py").exists() and build_launcher():
         return 1
+    if skip_launcher:
+        launcher_exe = RELEASE / "__no_launcher__"  # never exists
     name = f"UrbanReignPC-{VERSION}"
     # Put together in a staging folder (the ZIP comes from it, always clean); the playable folder next to the ZIP is
     # then only updated, so the settings, memory cards, states, mods and textures someone has there are kept.

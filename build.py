@@ -39,7 +39,9 @@ def in_vs(*cmd):
     """Runs a command inside the Visual Studio x64 environment (tools/win/vsenv.cmd); on Linux, as it is."""
     if not WINDOWS:
         return run(list(cmd))
-    return run(["cmd", "/c", VSENV, *cmd])
+    cmdline = subprocess.list2cmdline([str(VSENV), *[str(c) for c in cmd]])
+    print("+", cmdline, flush=True)
+    return subprocess.run(f'cmd.exe /d /s /c "{cmdline}"').returncode
 
 
 def game_running():
@@ -54,7 +56,12 @@ def has_generated_code():
 
 
 def configure(extra=()):
-    args = ["cmake", "-S", ROOT, "-B", BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=RelWithDebInfo"]
+    args = [
+        "cmake", "-S", ROOT, "-B", BUILD, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+        "-DFETCHCONTENT_QUIET=OFF",
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+    ]
     if not WINDOWS:
         # Clang and LLD (the generated code compiles in minutes with Clang; docs/LINUX.md). URBAN_CC/URBAN_CXX override.
         args += [f"-DCMAKE_C_COMPILER={os.environ.get('URBAN_CC', 'clang')}",
@@ -64,7 +71,7 @@ def configure(extra=()):
     # URBAN_DEPS: a FetchContent _deps folder already downloaded (raylib-src, ...) to reuse instead of downloading.
     deps = os.environ.get("URBAN_DEPS")
     if deps:
-        for name in ("raylib", "sdl3", "fmt", "elfio", "toml11", "libdwarf", "rabbitizer"):
+        for name in ("raylib", "sdl3", "fmt", "elfio", "toml11", "libdwarf", "rabbitizer", "imgui", "rlimgui"):
             src = Path(deps) / f"{name}-src"
             if src.is_dir():
                 args.append(f"-DFETCHCONTENT_SOURCE_DIR_{name.upper()}={src}")

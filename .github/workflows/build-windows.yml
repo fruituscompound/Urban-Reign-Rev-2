@@ -7,6 +7,11 @@ on:
         description: "Optional direct URL to SLUS_212.09 (leave blank if game/SLUS_212.09 is in the repo or SLUS_212_09_URL secret is set)"
         required: false
         default: ""
+      build_launcher:
+        description: "Also build the open-source launcher (Urban Reign.exe) and put it in the release ZIP"
+        type: boolean
+        required: false
+        default: true
       enable_lto:
         description: "Enable MSVC LTO (/GL + /LTCG) for runtime/port (slower link, slightly faster runtime)"
         type: boolean
@@ -34,13 +39,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Detect Visual Studio 2022
+      - name: Detect Visual Studio
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsroot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vsroot) {
-            throw "Visual Studio 2022 with C++ tools not found on runner."
+            throw "Visual Studio 2022/2026 with C++ tools not found on runner."
           }
           Write-Host "VSROOT=$vsroot"
           "VSROOT=$vsroot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -94,8 +99,22 @@ jobs:
           }
           python build.py build
 
+      - name: Build the launcher (Urban Reign.exe)
+        if: ${{ inputs.build_launcher }}
+        shell: pwsh
+        run: |
+          if (Test-Path "launcher/urban_launcher.py") {
+            python build.py launcher
+            if ($LASTEXITCODE -ne 0) { throw "Launcher build failed" }
+            Get-ChildItem "build/launcher/dist"
+          } else {
+            Write-Host "launcher/ not in the repository: release without the launcher."
+          }
+
       - name: Package release ZIP
         shell: pwsh
+        env:
+          URBAN_SKIP_LAUNCHER: ${{ inputs.build_launcher && '0' || '1' }}
         run: |
           python build.py release
           New-Item -ItemType Directory -Force -Path "dist_artifacts" | Out-Null
