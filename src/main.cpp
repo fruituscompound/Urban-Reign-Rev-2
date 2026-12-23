@@ -394,7 +394,7 @@ Enabled=
 # Their options are in the in-game menu (F2).
 Dlls=
 # Allow modded/rebuilt disc images whose SLUS_212.09 SHA-256 differs from vanilla: 1 = allow with warning, 0 = strict.
-AllowModdedDisc=0
+AllowModdedDisc=1
 # Loose-file AFS overrides (e.g. overrides\DVD000\chr74.vmd, overrides\DVD001\...): 1 = on, 0 = off.
 AssetOverrides=1
 # Custom folder for loose-file AFS overrides (empty = "overrides" and "mods\overrides" next to urban.exe).

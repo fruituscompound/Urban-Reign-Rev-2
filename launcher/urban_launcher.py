@@ -50,7 +50,7 @@ CONFIG_KEYS = {
     ("Runtime", "PS2X_SHOW_FPS"), ("Runtime", "URBAN_PROGRESSIVE"), ("Runtime", "URBAN_AUDIO_SAMPLE_BANK_MB"),
 }
 CONFIG_DEFAULTS = {
-    "Game/Iso": "", "Mods/Enabled": "", "Mods/Dlls": "", "Mods/AllowModdedDisc": "0", "Mods/AssetOverrides": "1",
+    "Game/Iso": "", "Mods/Enabled": "", "Mods/Dlls": "", "Mods/AllowModdedDisc": "1", "Mods/AssetOverrides": "1",
     "Mods/AssetOverridesFolder": "", "Launcher/Language": "en",
     "Video/InternalResolution": "1", "Video/StartMaximized": "0", "Video/StartFullscreen": "0",
     "Video/Renderer": "pcsx2", "Video/FXAA": "1", "Video/TextureFiltering": "2", "Video/TrilinearFiltering": "-1",
@@ -666,7 +666,7 @@ class Api:
         if not info["ok"]:
             return {"ok": False, "error": "Choose your Urban Reign disc image first." if info["kind"] == "missing"
                     else info["message"]}
-        if info["kind"] == "modded" and not core.as_bool(cfg.get("Mods", "AllowModdedDisc", "0")):
+        if info["kind"] == "modded" and not core.as_bool(cfg.get("Mods", "AllowModdedDisc", "1")):
             return {"ok": False, "needs_modded": True,
                     "error": "This is a modded / Redux disc. Turn on \"Allow Modded / Redux ISOs\" in the Mods tab."}
         try:

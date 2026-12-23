@@ -52,7 +52,7 @@ Enabled=
 # Their options are in the in-game menu (F2).
 Dlls=
 # Allow modded/rebuilt disc images whose SLUS_212.09 SHA-256 differs from vanilla: 1 = allow with warning, 0 = strict.
-AllowModdedDisc=0
+AllowModdedDisc=1
 # Loose-file AFS overrides (e.g. overrides\DVD000\chr74.vmd, overrides\DVD001\...): 1 = on, 0 = off.
 AssetOverrides=1
 # Custom folder for loose-file AFS overrides (empty = "overrides" and "mods\overrides" next to urban.exe).
@@ -98,8 +98,18 @@ BlendingAccuracy=1
 # Stretch the image to the window: 1 = yes, 0 = keep the aspect ratio below with black bars.
 Stretch=0
 # Aspect ratio: 16:9 = real widescreen (the game's own 16:9 mode: the camera shows more of the scene), 4:3 = the
-# original picture, auto = as the game's option (Options > 4:3 / 16:9).
+# original picture, auto = as the game's option (Options > 4:3 / 16:9). Ultrawide: 21:9 (or 64:27, or a ratio
+# like 2.37): the game stays in 16:9 mode and the camera shows more of the scene on the sides (Hor+).
 AspectRatio=16:9
+# Ultrawide HUD: corners = HUD keeps its proportions, edge elements stay at the screen edges, centred ones centred
+# (default); safezone = the 16:9 HUD layout kept in the centred 16:9 area; stretch = HUD stretched with the picture.
+HudUltrawide=corners
+# HUD size: 1 = the game's own, 0.75 = smaller HUD (0.5 to 1.25). Scaled HUD elements shrink towards their own
+# edge: left ones towards their left edge, right ones towards their right edge, centred ones stay centred, top ones
+# towards their top edge (the 1P bars stay in the top-left corner).
+HudScale=1
+# Field of view scale: 1 = the game's own, 1.2 = wider view, 0.8 = narrower.
+FovScale=1
 # HD textures (PCSX2 texture packs, PNG/DDS): 1 = use them, 0 = no.
 HDTextures=1
 # Pack folder (the one with the "replacements" subfolder); empty = textures\SLUS-21209 next to urban.exe or in the repository.

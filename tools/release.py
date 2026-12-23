@@ -77,6 +77,28 @@ THIRD_PARTY = """Third-party software in this release
 - Launcher: Python (PSF license), pywebview (BSD-3-Clause), pythonnet (MIT), packaged with PyInstaller
 """
 
+QUICKSTART = """URBAN REIGN PC - QUICK START / INICIO RAPIDO
+===========================================
+
+EN
+1. Extract this ZIP to a folder of your choice.
+2. Open "Urban Reign.exe".
+3. In the Game tab, choose your own Urban Reign disc image (USA, SLUS-21209, .iso).
+   Vanilla and modded / Redux discs both work: no settings to change.
+4. Click Play.
+
+The game is not included: you need your own copy. See README.txt for mods, HD textures and controls.
+
+PT
+1. Extraia este ZIP para uma pasta de sua escolha.
+2. Abra o "Urban Reign.exe".
+3. Na aba Jogo, escolha a sua própria imagem do Urban Reign (EUA, SLUS-21209, .iso).
+   Discos originais e modificados / Redux funcionam: não precisa mudar nenhuma configuração.
+4. Clique em Jogar.
+
+O jogo não vem junto: você precisa da sua propria copia. Veja o README.txt para mods, texturas HD e controles.
+"""
+
 MODS_NOTE = "Mods go here, one folder each (the mod's .dll and mod.json). Switch them on in the launcher's Mods tab;\n" \
             "their options are in the in-game menu (F2). How to make one: modsdk/ in the source repository.\n" \
             "Cada mod fica numa pasta aqui (a .dll e o mod.json). Ligue na aba Mods do launcher; as opções ficam no menu do\n" \
@@ -198,6 +220,7 @@ def make_release() -> int:
     (game / "textures").mkdir()
     (game / "textures" / "README.txt").write_text(TEXTURES_NOTE, encoding="utf-8")
     (out / "README.txt").write_text(README, encoding="utf-8")
+    (out / "README-QUICKSTART.txt").write_text(QUICKSTART, encoding="utf-8")
     (out / "THIRD-PARTY.txt").write_text(THIRD_PARTY, encoding="utf-8")
     shutil.copy2(ROOT / "LICENSE", out / "LICENSE.txt")
     archive = shutil.make_archive(str(RELEASE / name), "zip", staging_root, name)

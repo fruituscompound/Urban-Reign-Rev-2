@@ -345,6 +345,14 @@ public:
         return m_unwinding;
     }
 
+    // Decomp verifier: the recompiled original run for comparison can hit a scheduler checkpoint (time slice,
+    // deadline) and start unwinding although the override already completed. Drop that unwind request so the
+    // completed override result is not abandoned; the pending checkpoint is still seen at the next checkpoint.
+    void clearUnwindForVerification() noexcept
+    {
+        m_unwinding = false;
+    }
+
     int createSemaphore(int initCount, int maxCount, uint32_t attr, uint32_t option);
     int deleteSemaphore(int id, bool interruptSafe);
     int signalSemaphore(int id, bool interruptSafe);
