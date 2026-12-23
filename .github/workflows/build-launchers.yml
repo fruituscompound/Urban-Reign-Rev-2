@@ -1,0 +1,142 @@
+# Builds the two open-source launchers (by Suco de Fruta/FruitusMaximus) as standalone Windows .exe files.
+# No C++ build: only Python + PyInstaller, so it finishes in a few minutes.
+#   Urban Reign.exe           regular PC port launcher (pywebview / Edge WebView2, --browser fallback)
+#   Urban Reign Winlator.exe  Winlator Lite launcher (Tkinter only: no pywebview, no WebView2)
+name: Build launchers (Windows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-launchers:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyInstaller and pywebview
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -q --upgrade pip
+          python -m pip install --disable-pip-version-check -q pyinstaller "pywebview==6.2.1"
+
+      - name: Test the launchers
+        shell: pwsh
+        run: |
+          python launcher/test_launcher.py
+          if ($LASTEXITCODE -ne 0) { throw "launcher tests failed" }
+          python launcher/test_winlator_launcher.py
+          if ($LASTEXITCODE -ne 0) { throw "Winlator launcher tests failed" }
+
+      - name: Build Urban Reign.exe (regular PC port launcher)
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --onefile --name "Urban Reign" --copy-metadata pywebview `
+            --icon "launcher/ui/img/icon.ico" --add-data "launcher/ui;ui" `
+            --distpath build/launchers/regular --workpath build/launchers/work-regular --specpath build/launchers `
+            launcher/urban_launcher.py
+          if ($LASTEXITCODE -ne 0) { throw "regular launcher build failed" }
+
+      - name: Build Urban Reign Winlator.exe (Tkinter, no WebView2)
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --onefile --name "Urban Reign Winlator" `
+            --icon "launcher/ui/img/icon.ico" --add-data "launcher/winlator;winlator" `
+            --exclude-module webview --exclude-module clr --exclude-module pythonnet --exclude-module clr_loader `
+            --exclude-module bottle --exclude-module proxy_tools `
+            --distpath build/launchers/winlator --workpath build/launchers/work-winlator --specpath build/launchers `
+            launcher/winlator_launcher.py
+          if ($LASTEXITCODE -ne 0) { throw "Winlator launcher build failed" }
+
+      - name: Package the ZIP files
+        shell: pwsh
+        run: |
+          $regular = "build/launchers/out-regular/UrbanReign-Launcher-Regular"
+          $winlator = "build/launchers/out-winlator/UrbanReign-Launcher-Winlator-Lite"
+          New-Item -ItemType Directory -Force -Path $regular, $winlator, dist_launchers | Out-Null
+
+          Copy-Item "build/launchers/regular/Urban Reign.exe" $regular
+          @"
+          URBAN REIGN PC - LAUNCHER (regular PC port)
+          By Suco de Fruta/FruitusMaximus
+
+          EN
+          - Put "Urban Reign.exe" in the folder that contains game\urban.exe (the release folder), or in the
+            build\port\bin folder of the source repository.
+          - Open it: choose your disc image, set controls, mods and graphics, then press Play.
+          - Needs Microsoft Edge WebView2 (already on Windows 10/11). Without it, start it with --browser.
+
+          PT-BR
+          - Coloque o "Urban Reign.exe" na pasta que contém game\urban.exe (a pasta da versão lançada), ou na pasta
+            build\port\bin do repositório.
+          - Abra: escolha a imagem do disco, ajuste controles, mods e gráficos e clique em Jogar.
+          - Precisa do Microsoft Edge WebView2 (já vem no Windows 10/11). Sem ele, abra com --browser.
+          "@ | Set-Content -Encoding utf8 "$regular/README.txt"
+
+          Copy-Item "build/launchers/winlator/Urban Reign Winlator.exe" $winlator
+          Copy-Item "launcher/winlator/config.winlator.ini" $winlator
+          Copy-Item "launcher/winlator/WINLATOR_ANDROID.md" $winlator
+          @"
+          URBAN REIGN PC - WINLATOR LITE LAUNCHER
+          By Suco de Fruta/FruitusMaximus
+
+          EN
+          - Copy "Urban Reign Winlator.exe", config.winlator.ini and WINLATOR_ANDROID.md into the folder of urban.exe
+            (the game folder of the Winlator Lite build), inside your Winlator container.
+          - Start "Urban Reign Winlator.exe" from Winlator. It uses Tkinter only: no browser and no Edge WebView2.
+          - Choose your disc image (original USA or modded / Redux), press "Apply Winlator Lite Preset" once, then PLAY.
+
+          PT-BR
+          - Copie "Urban Reign Winlator.exe", config.winlator.ini e WINLATOR_ANDROID.md para a pasta do urban.exe
+            (a pasta do jogo da versão Winlator Lite), dentro do seu container do Winlator.
+          - Abra o "Urban Reign Winlator.exe" pelo Winlator. Ele usa só Tkinter: sem navegador e sem Edge WebView2.
+          - Escolha a imagem do disco (EUA original ou modificada / Redux), clique uma vez em "Aplicar preset Winlator Lite" e depois em JOGAR.
+          "@ | Set-Content -Encoding utf8 "$winlator/README.txt"
+
+          Compress-Archive -Path $regular -DestinationPath "dist_launchers/UrbanReign-Launcher-Regular-Windows.zip" -Force
+          Compress-Archive -Path $winlator -DestinationPath "dist_launchers/UrbanReign-Launcher-Winlator-Lite-Windows.zip" -Force
+          Get-ChildItem -Recurse dist_launchers, build/launchers/out-regular, build/launchers/out-winlator | Select-Object FullName, Length
+
+      - name: Check that the Winlator launcher has no WebView2 / pythonnet inside
+        shell: pwsh
+        run: |
+          @"
+          import sys
+          from PyInstaller.archive.readers import CArchiveReader
+          names = list(CArchiveReader(sys.argv[1]).toc.keys())
+          bad = [n for n in names if any(k in n.lower() for k in ("webview", "pythonnet", "python.runtime", "clr_loader", "clr.pyd"))]
+          print("entries:", len(names))
+          print("tkinter entries:", sum(1 for n in names if "tk" in n.lower() or "tcl" in n.lower()))
+          print("preset bundled:", any("config.winlator.ini" in n for n in names))
+          if bad:
+              print("unexpected:", bad)
+              sys.exit(1)
+          print("Winlator launcher: no pywebview / pythonnet / WebView2 parts.")
+          "@ | Set-Content -Encoding utf8 build/launchers/check_winlator.py
+          python build/launchers/check_winlator.py "build/launchers/winlator/Urban Reign Winlator.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Winlator launcher check failed" }
+          Get-Item "build/launchers/regular/Urban Reign.exe", "build/launchers/winlator/Urban Reign Winlator.exe" | Select-Object Name, Length
+
+      - name: Upload the regular launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: UrbanReign-Launcher-Regular-Windows
+          path: dist_launchers/UrbanReign-Launcher-Regular-Windows.zip
+          retention-days: 30
+
+      - name: Upload the Winlator Lite launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: UrbanReign-Launcher-Winlator-Lite-Windows
+          path: dist_launchers/UrbanReign-Launcher-Winlator-Lite-Windows.zip
+          retention-days: 30

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Urban Reign PC</title>
+<link rel="icon" href="img/icon.ico">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <img class="logo" src="img/icon.ico" alt="">
+  <div class="brand">
+    <div class="title">Urban Reign <span>PC</span></div>
+    <div class="subtitle" data-t="subtitle">Fork launcher</div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="game" class="active" data-t="tab_game">Game</button>
+    <button data-tab="controls" data-t="tab_controls">Controls</button>
+    <button data-tab="mods" data-t="tab_mods">Mods</button>
+    <button data-tab="graphics" data-t="tab_graphics">Graphics</button>
+    <button data-tab="build" data-t="tab_build">Setup &amp; Build</button>
+  </nav>
+  <div class="lang">
+    <button data-lang="en" class="active">EN</button>
+    <button data-lang="pt">PT-BR</button>
+  </div>
+</header>
+
+<main>
+  <!-- GAME -->
+  <section id="tab-game" class="tab active">
+    <div class="card">
+      <h2 data-t="iso_title">Disc image</h2>
+      <p class="hint" data-t="iso_hint">Choose your own Urban Reign (USA) disc image. The game is not included.</p>
+      <div class="row">
+        <input type="text" id="iso-path" class="grow mono" readonly>
+        <button id="iso-browse" data-t="browse">Browse…</button>
+      </div>
+      <div id="iso-status" class="status"></div>
+      <div id="iso-modded-hint" class="notice warn hidden">
+        <span data-t="iso_modded_hint">This is a modded / Redux disc. It only starts when "Allow Modded / Redux ISOs" is on.</span>
+        <button id="iso-enable-modded" data-t="enable_now">Turn it on</button>
+      </div>
+    </div>
+
+    <div class="card play-card">
+      <button id="play" class="play" data-t="play">Play</button>
+      <div id="play-reason" class="hint"></div>
+    </div>
+
+    <div class="card">
+      <h2 data-t="status_title">Status</h2>
+      <div class="pills" id="pills"></div>
+      <div class="row">
+        <button data-open="game" data-t="open_game">Open game folder</button>
+        <button data-open="mods" data-t="open_mods">Open mods folder</button>
+        <button data-open="overrides" data-t="open_overrides">Open overrides folder</button>
+      </div>
+      <p class="hint small" id="layout-info"></p>
+    </div>
+  </section>
+
+  <!-- CONTROLS -->
+  <section id="tab-controls" class="tab">
+    <div class="card">
+      <h2 data-t="multitap_title">Multiplayer adapters (Multitap)</h2>
+      <p class="hint" data-t="multitap_hint">Players: Pad 1 = port 1, Pad 2 = port 2, then the extra slots. Urban Reign reads extra players on port 2. For 5 to 8 human players, turn both on.</p>
+      <div class="grid2">
+        <label class="switch-row"><span data-t="multitap1">Multitap on port 1 (adds players 6, 7 and 8)</span><input type="checkbox" id="mt1"><i></i></label>
+        <label class="switch-row"><span data-t="multitap2">Multitap on port 2 (adds players 3, 4 and 5)</span><input type="checkbox" id="mt2"><i></i></label>
+        <label class="switch-row"><span data-t="sdl">Modern controller support (vibration, PlayStation controllers)</span><input type="checkbox" id="sdl"><i></i></label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <h2 data-t="pad_title">Controller</h2>
+        <div class="pad-select" id="pad-select"></div>
+      </div>
+      <p class="hint small" id="pad-slot-info"></p>
+      <div class="grid3 pad-options">
+        <label><span data-t="pad_enabled">This player is connected</span>
+          <select id="pad-type"><option value="DualShock2" data-t="yes">Yes</option><option value="None" data-t="no">No</option></select></label>
+        <label><span data-t="device">Controller used by this player</span>
+          <select id="pad-device"></select></label>
+        <label><span data-t="deadzone">Stick dead zone</span>
+          <div class="slider"><input type="range" id="pad-deadzone" min="0" max="0.95" step="0.01"><output id="pad-deadzone-out"></output></div></label>
+        <label class="switch-row"><span data-t="vibration">Vibration</span><input type="checkbox" id="pad-vibration"><i></i></label>
+        <label><span data-t="vibration_strength">Vibration strength</span>
+          <div class="slider"><input type="range" id="pad-vib-strength" min="0" max="1" step="0.05"><output id="pad-vib-strength-out"></output></div></label>
+      </div>
+      <div class="row presets">
+        <button id="preset-keyboard" data-t="preset_keyboard">Default keyboard</button>
+        <button id="preset-gamepad" data-t="preset_gamepad">Default gamepad</button>
+        <button id="preset-reset" data-t="preset_reset">Reset this player</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <h2 data-t="bindings_title">Buttons</h2>
+        <label class="inline"><input type="checkbox" id="add-mode"> <span data-t="add_mode">Add instead of replacing</span></label>
+      </div>
+      <p class="hint" data-t="bindings_hint">Click a button, then press a key. To use a gamepad button, click it and press that button on the gamepad. Each PS2 button can have more than one binding.</p>
+      <div id="capture-banner" class="notice hidden"></div>
+      <div class="bindings" id="bindings"></div>
+    </div>
+  </section>
+
+  <!-- MODS -->
+  <section id="tab-mods" class="tab">
+    <div class="card">
+      <div class="row between">
+        <h2 data-t="dll_mods">Mods</h2>
+        <button data-open="mods" data-t="open_mods">Open mods folder</button>
+      </div>
+      <p class="hint" data-t="dll_hint">Turn mods on or off here. Their options are in the in-game menu (F2). Changes apply the next time the game starts.</p>
+      <div id="dll-list" class="mod-list"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="pnach_mods">Patches (.pnach)</h2>
+      <p class="hint" data-t="pnach_hint">PCSX2 memory patches placed in the mods folder.</p>
+      <div id="pnach-list" class="mod-list"></div>
+      <div id="missing-mods" class="notice warn hidden"><span id="missing-mods-text"></span> <button id="missing-remove" data-t="remove">Remove from the list</button></div>
+    </div>
+    <div class="card">
+      <h2 data-t="fork_options">Fork modding options</h2>
+      <label class="switch-row"><span><b data-t="allow_modded">Allow Modded / Redux ISOs</b><small data-t="allow_modded_hint">Lets the game start from a modified disc image, such as Urban Reign Redux.</small></span><input type="checkbox" id="allow-modded"><i></i></label>
+      <label class="switch-row"><span><b data-t="asset_overrides">Enable loose-file overrides</b><small data-t="asset_overrides_hint">Uses files placed in the overrides folder instead of the ones inside the disc image.</small></span><input type="checkbox" id="asset-overrides"><i></i></label>
+      <div class="row">
+        <label class="grow"><span data-t="overrides_folder">Overrides folder (empty = the default folders)</span>
+          <input type="text" id="overrides-folder" class="mono"></label>
+        <button id="overrides-browse" data-t="browse">Browse…</button>
+        <button data-open="overrides" data-t="open_overrides">Open overrides folder</button>
+      </div>
+      <p class="hint small" id="overrides-count"></p>
+    </div>
+  </section>
+
+  <!-- GRAPHICS -->
+  <section id="tab-graphics" class="tab">
+    <div class="card">
+      <h2 data-t="display">Display</h2>
+      <div class="grid3" id="gfx-display"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="image">Image quality</h2>
+      <div class="grid3" id="gfx-quality"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="colors">Colors and effects</h2>
+      <div class="grid3" id="gfx-colors"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="hd">HD textures</h2>
+      <div class="grid3" id="gfx-hd"></div>
+    </div>
+    <div class="card">
+      <button id="gfx-reset" data-t="gfx_reset">Reset graphics to defaults</button>
+    </div>
+  </section>
+
+  <!-- BUILD -->
+  <section id="tab-build" class="tab">
+    <div class="card">
+      <div class="row between">
+        <h2 data-t="prereq">Build tools</h2>
+        <button id="prereq-check" data-t="check_again">Check again</button>
+      </div>
+      <div id="prereq-list" class="checks"></div>
+      <div id="vs-missing" class="notice warn hidden">
+        <div>
+          <b data-t="vs_missing">The Visual Studio C++ tools are missing.</b>
+          <p class="hint" data-t="vs_missing_hint">They are Microsoft's free compiler, needed to build the game. Click Install to let Windows install them (it asks for permission), or download the installer.</p>
+        </div>
+        <div class="row">
+          <button id="vs-install" class="primary" data-t="vs_install">Install build tools</button>
+          <button id="vs-download" data-t="vs_download">Download installer</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2 data-t="build_title">Generate &amp; Build</h2>
+      <p class="hint" data-t="build_hint">Pick your original Urban Reign (USA) disc image, then click Generate &amp; Build. The first build can take over an hour on Windows; later builds are much faster.</p>
+      <div class="row">
+        <input type="text" id="build-iso" class="grow mono" readonly>
+        <button id="build-iso-browse" data-t="browse">Browse…</button>
+      </div>
+      <div id="build-iso-status" class="status"></div>
+      <div class="row">
+        <button id="build-start" class="primary big" data-t="build_start">Generate &amp; Build</button>
+        <button id="build-cancel" class="danger" disabled data-t="cancel">Cancel</button>
+        <label class="inline"><input type="checkbox" id="build-force"> <span data-t="force_generate">Generate the game code again</span></label>
+      </div>
+      <div id="build-state" class="hint"></div>
+      <pre id="build-log" class="log"></pre>
+      <p class="hint small" id="build-unavailable"></p>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<footer><span id="footer-text"></span></footer>
+<script src="app.js"></script>
+</body>
+</html>

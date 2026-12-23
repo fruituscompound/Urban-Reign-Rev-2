@@ -14,7 +14,7 @@ __pycache__/
 .vs/
 imgui.ini
 # Local tools that are not part of the repository.
-/launcher/
+# (launcher/ is now the open-source fork launcher, by Suco de Fruta/FruitusMaximus, and is part of the repository.)
 /tools/launcher_preview.py
 # PS Vita GPU modules from upstream PS2Recomp (Sony/PowerVR binaries): this port is Windows only.
 /runtime/ps2xRuntime/vita/module/*.suprx
