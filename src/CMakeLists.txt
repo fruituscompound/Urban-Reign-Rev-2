@@ -52,6 +52,11 @@ set(URBAN_HOST_SOURCES
     urban/native_profile.cpp
     urban/sha256.cpp
     urban/thread_policy.cpp
+    # Hybrid decomp overrides (../decomp): clean C++ replacements of recompiled functions.
+    ${CMAKE_SOURCE_DIR}/decomp/src/decomp_overrides.cpp
+    ${CMAKE_SOURCE_DIR}/decomp/src/character_record.cpp
+    ${CMAKE_SOURCE_DIR}/decomp/src/camera.cpp
+    ${CMAKE_SOURCE_DIR}/decomp/src/hud.cpp
 )
 
 # Reuse an already-built game code library when only host sources change (the full EE build is long).
@@ -131,7 +136,7 @@ else()
 endif()
 
 add_executable(urban ${URBAN_HOST_SOURCES})
-target_include_directories(urban PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${URBAN_GENERATED_DIR}" "${CMAKE_SOURCE_DIR}/modsdk/include")
+target_include_directories(urban PRIVATE "${CMAKE_SOURCE_DIR}/decomp/include" "${CMAKE_CURRENT_SOURCE_DIR}" "${URBAN_GENERATED_DIR}" "${CMAKE_SOURCE_DIR}/modsdk/include")
 target_link_libraries(urban PRIVATE urban_game_code ps2_runtime)
 
 target_compile_definitions(urban PRIVATE URBAN_ARCH_NAME="${URBAN_ARCH}")

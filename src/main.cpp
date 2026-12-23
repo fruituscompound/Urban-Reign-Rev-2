@@ -10,6 +10,7 @@
 #include "runtime/gs/gs_pcsx2_backend.h"
 #include "urban/adx_output.h"
 #include "urban/anim_decoder.h"
+#include "decomp/decomp_overrides.h"
 #include "urban/aspect.h"
 #include "urban/call_profile.h"
 #include "urban/call_trace.h"
@@ -439,8 +440,18 @@ BlendingAccuracy=1
 # Stretch the image to the window: 1 = yes, 0 = keep the aspect ratio below with black bars.
 Stretch=0
 # Aspect ratio: 16:9 = real widescreen (the game's own 16:9 mode: the camera shows more of the scene), 4:3 = the
-# original picture, auto = as the game's option (Options > 4:3 / 16:9).
+# original picture, auto = as the game's option (Options > 4:3 / 16:9). Ultrawide: 21:9 (or 64:27, or a ratio
+# like 2.37): the game stays in 16:9 mode and the camera shows more of the scene on the sides (Hor+).
 AspectRatio=16:9
+# Ultrawide HUD: corners = HUD keeps its proportions, edge elements stay at the screen edges, centred ones centred
+# (default); safezone = the 16:9 HUD layout kept in the centred 16:9 area; stretch = HUD stretched with the picture.
+HudUltrawide=corners
+# HUD size: 1 = the game's own, 0.75 = smaller HUD (0.5 to 1.25). Scaled HUD elements shrink towards their own
+# edge: left ones towards their left edge, right ones towards their right edge, centred ones stay centred, top ones
+# towards their top edge (the 1P bars stay in the top-left corner).
+HudScale=1
+# Field of view scale: 1 = the game's own, 1.2 = wider view, 0.8 = narrower.
+FovScale=1
 # HD textures (PCSX2 texture packs, PNG/DDS): 1 = use them, 0 = no.
 HDTextures=1
 # Pack folder (the one with the "replacements" subfolder); empty = textures\SLUS-21209 next to urban.exe or in the repository.
@@ -508,6 +519,9 @@ URBAN_PROGRESSIVE=1
         {"video", "blendingaccuracy", "precisaomistura", "PS2X_PCSX2_BLENDING"},
         {"video", "stretch", "esticar", "PS2X_PCSX2_STRETCH"},
         {"video", "aspectratio", "proporcao", "URBAN_ASPECT"},
+        {"video", "hudultrawide", "hudultrawide", "URBAN_HUD_ULTRAWIDE"},
+        {"video", "fovscale", "fov", "URBAN_FOV_SCALE"},
+        {"video", "hudscale", "hudscale", "URBAN_HUD_SCALE"},
         {"video", "hdtextures", "texturashd", "PS2X_PCSX2_TEXTURES"},
         {"video", "hdtexturesfolder", "pastatexturas", "PS2X_PCSX2_TEXTURE_DIR"},
         {"video", "preloadhdtextures", "precarregartexturas", "PS2X_PCSX2_TEXTURE_PRECACHE"},
@@ -1315,6 +1329,7 @@ int main(int argc, char *argv[])
                 overrideRoots.push_back(exeDir / "overrides");
                 overrideRoots.push_back(exeDir / "mods" / "overrides");
             }
+            urban::modloader::setAfsOverrideRoots(overrideRoots);
             afsOverride = PS2AfsOverride::mount(PS2CdImage::instance(), overrideRoots);
             if (afsOverride)
             {
@@ -1485,6 +1500,7 @@ int main(int argc, char *argv[])
         installEightControllers(runtime);
         installExtraFighterMoves(runtime);
         urban::animdecoder::install(runtime);
+        decomp::installOverrides(runtime); // hybrid decomp: clean C++ over sub_XXXXXXXX
         urban::adxoutput::install(); // the right channel lost samples in the movies (PROGRESS §120)
         // FPS overlay (F3): 0x128dc0 runs once per iteration of the game's main loop (one game frame).
         urban::FunctionHooks::instance().observeEntry(0x128dc0u, "game_frame", [](uint8_t *, R5900Context *, PS2Runtime *runtime) {
@@ -1500,6 +1516,7 @@ int main(int argc, char *argv[])
 
         URBAN_INFO(Boot, "starting guest at 0x" << std::hex << runtime.cpu().pc);
         runtime.run();
+        urban::modloader::unloadAll();
         urban::combatcapture::finish();
         URBAN_INFO(Boot, "runtime exited");
     }
