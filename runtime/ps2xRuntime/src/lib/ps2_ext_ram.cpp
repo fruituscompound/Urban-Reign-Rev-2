@@ -50,6 +50,11 @@ void PS2ExtRamAllocator::reset()
 
 uint32_t PS2ExtRamAllocator::alloc(uint32_t size, uint32_t align)
 {
+    return allocOwned(nullptr, size, align);
+}
+
+uint32_t PS2ExtRamAllocator::allocOwned(const void *owner, uint32_t size, uint32_t align)
+{
     if (size == 0u || m_totalSize == 0u)
         return 0u;
 
@@ -83,7 +88,7 @@ uint32_t PS2ExtRamAllocator::alloc(uint32_t size, uint32_t align)
             m_freeBlocks.insert(m_freeBlocks.begin() + static_cast<std::ptrdiff_t>(i), Block{suffixStart, suffixSize});
         }
 
-        m_usedBlocks.push_back(Block{alignedAddr, effSize});
+        m_usedBlocks.push_back(Block{alignedAddr, effSize, owner});
         return alignedAddr;
     }
 
@@ -120,6 +125,44 @@ bool PS2ExtRamAllocator::free(uint32_t guestAddr)
     }
 
     return true;
+}
+
+size_t PS2ExtRamAllocator::freeByOwner(const void *owner)
+{
+    if (!owner)
+        return 0u;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    size_t freedCount = 0u;
+    for (auto it = m_usedBlocks.begin(); it != m_usedBlocks.end();)
+    {
+        if (it->owner == owner)
+        {
+            const Block freed{it->addr, it->size, nullptr};
+            it = m_usedBlocks.erase(it);
+            ++freedCount;
+
+            auto insertPos = std::lower_bound(m_freeBlocks.begin(), m_freeBlocks.end(), freed.addr,
+                                              [](const Block &b, uint32_t addr) { return b.addr < addr; });
+            insertPos = m_freeBlocks.insert(insertPos, freed);
+
+            if (insertPos + 1 != m_freeBlocks.end() && insertPos->addr + insertPos->size == (insertPos + 1)->addr)
+            {
+                insertPos->size += (insertPos + 1)->size;
+                m_freeBlocks.erase(insertPos + 1);
+            }
+            if (insertPos != m_freeBlocks.begin() && (insertPos - 1)->addr + (insertPos - 1)->size == insertPos->addr)
+            {
+                (insertPos - 1)->size += insertPos->size;
+                m_freeBlocks.erase(insertPos);
+            }
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    return freedCount;
 }
 
 uint32_t PS2ExtRamAllocator::usedBytes() const

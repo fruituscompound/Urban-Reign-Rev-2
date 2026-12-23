@@ -405,6 +405,21 @@ void PS2AudioBackend::setAudioReady(bool ready)
 #endif
 }
 
+void PS2AudioBackend::setPaused(bool paused)
+{
+#if !defined(PLATFORM_VITA)
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_impl || !m_impl->streamReady)
+        return;
+    if (paused)
+        PauseAudioStream(m_impl->stream);
+    else
+        ResumeAudioStream(m_impl->stream);
+#else
+    (void)paused;
+#endif
+}
+
 void PS2AudioBackend::resetPcm()
 {
     std::lock_guard<std::mutex> lock(m_impl->pcmMutex);

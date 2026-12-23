@@ -34,7 +34,27 @@ public:
         uint32_t overrideSize = 0;
         uint64_t virtualDiscOffset = 0; // byte offset inside virtual ISO
         bool inPlace = false;
+        bool runtime = false;
         std::filesystem::path hostPath;
+    };
+
+    struct RuntimeEntry
+    {
+        uint32_t archiveId = 0; // 0 = DVD000.AFS, 1 = DVD001.AFS
+        uint32_t fileIndex = 0;
+        std::filesystem::path hostPath;
+    };
+
+    struct EntryInfo
+    {
+        uint32_t archiveId = 0;
+        uint32_t fileIndex = 0;
+        uint32_t originalOffset = 0;
+        uint32_t originalSize = 0;
+        uint32_t currentSize = 0;
+        bool overridden = false;
+        bool runtime = false;
+        std::string name;
     };
 
     struct ArchiveInfo
@@ -54,6 +74,32 @@ public:
     // Returns nullptr if no overrides were found.
     static std::shared_ptr<PS2AfsOverride> mount(const PS2CdImage &image,
                                                  const std::vector<std::filesystem::path> &overrideRoots);
+
+    // Mounts loose overrides from overrideRoots plus per-entry Mod SDK v5 runtime overrides.
+    // Runtime entries take precedence over loose files for the same (archiveId, fileIndex).
+    static std::shared_ptr<PS2AfsOverride> mountWithRuntime(const PS2CdImage &image,
+                                                            const std::vector<std::filesystem::path> &overrideRoots,
+                                                            const std::vector<RuntimeEntry> &runtimeOverrides);
+
+    // Queries metadata for (archiveId, fileIndex) from the mounted disc image and active override layer.
+    static bool getEntryInfo(const PS2CdImage &image, uint32_t archiveId, uint32_t fileIndex, EntryInfo &out);
+
+    // Reads bytes from (archiveId, fileIndex) at byte offset, seeing active overrides if any.
+    // Returns bytes read (>= 0) or -1 on error / out-of-range.
+    static int32_t readEntry(const PS2CdImage &image,
+                             uint32_t archiveId,
+                             uint32_t fileIndex,
+                             uint32_t offset,
+                             void *out,
+                             uint32_t capacity);
+
+    // Patches a single (archiveId, fileIndex) entry size in Urban Reign's in-RAM fncc table.
+    // Returns the number of fncc entries updated (0 if fncc table not present / not matched).
+    static size_t patchUrbanFnccEntry(uint8_t *rdram,
+                                      uint32_t ramSize,
+                                      uint32_t archiveId,
+                                      uint32_t fileIndex,
+                                      uint32_t newSize);
 
     // Reads from the virtual disc image, combining unmodified raw ISO bytes
     // with synthesized headers and loose override files across any boundary.

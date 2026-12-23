@@ -60,6 +60,20 @@ namespace urban
         return it == g_hooks.end() ? nullptr : it->second.original;
     }
 
+    GuestFunction FunctionHooks::currentSlot(uint32_t address) const
+    {
+        if (!m_runtime || !m_runtime->hasFunction(address))
+            return nullptr;
+        return m_runtime->lookupFunction(address);
+    }
+
+    bool FunctionHooks::setSlot(uint32_t address, GuestFunction implementation)
+    {
+        if (!m_runtime || !implementation)
+            return false;
+        return m_runtime->replaceFunction(address, implementation);
+    }
+
     bool FunctionHooks::observeEntry(uint32_t address, std::string name, EntryObserver observer)
     {
         if (!m_runtime)

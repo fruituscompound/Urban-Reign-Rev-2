@@ -15,7 +15,10 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
+#include <mutex>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -29,6 +32,67 @@ namespace
     // The GS reads its privileged registers (PMODE, DISPFBn, CSR...) from this block, in the PS2 layout.
     alignas(16) u8 g_regs[0x2000] = {};
     bool g_open = false;
+
+    // Mod SDK v5 runtime post-processing (ShadeBoost) bridge.
+    bool g_baseShadeBoost = false;
+    u8 g_baseBrightness = 50;
+    u8 g_baseContrast = 50;
+    u8 g_baseSaturation = 50;
+    u8 g_baseGamma = 50;
+
+    std::mutex g_postMutex;
+    std::atomic<bool> g_postDirty{false};
+    bool g_postActive = false;
+    uint32_t g_postMask = 0u;
+    float g_postBrightness = 1.0f;
+    float g_postContrast = 1.0f;
+    float g_postSaturation = 1.0f;
+    float g_postGamma = 1.0f;
+
+    u8 floatToShadeBoostU8(float value)
+    {
+        if (!std::isfinite(value))
+            return 50;
+        const int scaled = static_cast<int>(std::lround(value * 50.0f));
+        return static_cast<u8>(std::clamp(scaled, 1, 100));
+    }
+
+    void ApplyPendingPostProcess()
+    {
+        if (!g_postDirty.exchange(false, std::memory_order_acq_rel))
+            return;
+        bool active = false;
+        uint32_t mask = 0u;
+        float brightness = 1.0f, contrast = 1.0f, saturation = 1.0f, gamma = 1.0f;
+        {
+            std::lock_guard<std::mutex> lock(g_postMutex);
+            active = g_postActive;
+            mask = g_postMask;
+            brightness = g_postBrightness;
+            contrast = g_postContrast;
+            saturation = g_postSaturation;
+            gamma = g_postGamma;
+        }
+        Pcsx2Config::GSOptions options = GSConfig;
+        if (!active || mask == 0u)
+        {
+            options.ShadeBoost = g_baseShadeBoost;
+            options.ShadeBoost_Brightness = g_baseBrightness;
+            options.ShadeBoost_Contrast = g_baseContrast;
+            options.ShadeBoost_Saturation = g_baseSaturation;
+            options.ShadeBoost_Gamma = g_baseGamma;
+        }
+        else
+        {
+            options.ShadeBoost = true;
+            options.ShadeBoost_Brightness = (mask & 1u) ? floatToShadeBoostU8(brightness) : g_baseBrightness;
+            options.ShadeBoost_Contrast = (mask & 2u) ? floatToShadeBoostU8(contrast) : g_baseContrast;
+            options.ShadeBoost_Saturation = (mask & 4u) ? floatToShadeBoostU8(saturation) : g_baseSaturation;
+            options.ShadeBoost_Gamma = (mask & 8u) ? floatToShadeBoostU8(gamma) : g_baseGamma;
+        }
+        EmuConfig.GS = options;
+        GSUpdateConfig(options);
+    }
     WindowInfo g_window;
 
 #if defined(_WIN32)
@@ -146,6 +210,11 @@ namespace
         options.AspectRatio = params->stretch ? AspectRatioType::Stretch : AspectRatioType::R4_3;
         ApplyGameFixes(options);
         ApplyOptions(options, params->options);
+        g_baseShadeBoost = options.ShadeBoost;
+        g_baseBrightness = options.ShadeBoost_Brightness;
+        g_baseContrast = options.ShadeBoost_Contrast;
+        g_baseSaturation = options.ShadeBoost_Saturation;
+        g_baseGamma = options.ShadeBoost_Gamma;
         EmuConfig.GS = options;
         // The presentation reads the current aspect ratio (PCSX2's VMManager copies it from GS.AspectRatio at boot);
         // without it [Video] Stretch=1 still drew 4:3 (PROGRESS §100).
@@ -228,6 +297,7 @@ namespace
         std::memcpy(g_regs + 0x1010, &regs->imr, 8);
         std::memcpy(g_regs + 0x1040, &regs->busdir, 8);
         std::memcpy(g_regs + 0x1080, &regs->siglblid, 8);
+        ApplyPendingPostProcess();
         // As PCSX2's MTGS: CSR.FIELD (bit 13) picks the field.
         GSvsync((regs->csr & 0x2000u) ? 0u : 1u, true);
         WritePresentStats();
@@ -352,4 +422,20 @@ PCSX2GS_EXPORT const Pcsx2GsApi *pcsx2gs_get_api(uint32_t version)
 PCSX2GS_EXPORT void pcsx2gs_set_aspect(uint32_t mode)
 {
     EmuConfig.CurrentAspectRatio = mode == 2u ? AspectRatioType::Stretch : mode == 1u ? AspectRatioType::R16_9 : AspectRatioType::R4_3;
+}
+
+// Mod SDK v5 runtime ShadeBoost post-processing override, applied on the GS thread at Vsync.
+// mask bits: 1=brightness, 2=contrast, 4=saturation, 8=gamma; active=0 restores startup config.
+PCSX2GS_EXPORT void pcsx2gs_set_post_process(int active, uint32_t mask, float brightness, float contrast, float saturation, float gamma)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_postMutex);
+        g_postActive = (active != 0);
+        g_postMask = mask;
+        g_postBrightness = brightness;
+        g_postContrast = contrast;
+        g_postSaturation = saturation;
+        g_postGamma = gamma;
+    }
+    g_postDirty.store(true, std::memory_order_release);
 }

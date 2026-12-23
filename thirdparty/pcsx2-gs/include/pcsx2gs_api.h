@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define PCSX2GS_API_VERSION 4u
+#define PCSX2GS_API_VERSION 5u
 
 typedef struct Pcsx2GsOpenParams
 {
@@ -47,9 +47,30 @@ typedef struct Pcsx2GsPrivRegs
     uint64_t siglblid;
 } Pcsx2GsPrivRegs;
 
-// In-game menu (version 4): a small immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
+// Free 2D HUD draw list (version 5, GS thread): draws over the game image, underneath the F2 menu and mod windows.
+typedef struct Pcsx2GsHudDraw
+{
+    uint32_t version;
+    uint32_t flags;
+    float screen_width;
+    float screen_height;
+    float ui_scale;
+    float reserved0;
+    void (*text)(float x, float y, uint32_t rgba, float size, const char *utf8);
+    float (*text_width)(const char *utf8, float size);
+    void (*rect_filled)(float x0, float y0, float x1, float y1, uint32_t rgba, float rounding);
+    void (*rect_outline)(float x0, float y0, float x1, float y1, uint32_t rgba, float rounding, float thickness);
+    void (*line)(float x0, float y0, float x1, float y1, uint32_t rgba, float thickness);
+    void (*circle_filled)(float cx, float cy, float radius, uint32_t rgba);
+    void (*circle_outline)(float cx, float cy, float radius, uint32_t rgba, float thickness);
+    void (*triangle_filled)(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t rgba);
+    void (*push_clip)(float x0, float y0, float x1, float y1);
+    void (*pop_clip)(void);
+} Pcsx2GsHudDraw;
+
+// In-game menu (version 5): immediate-mode UI on top of the image, drawn with the DLL's own ImGui. The draw
 // callback set with set_menu runs on the GS thread at every present and builds the menu with these calls (UTF-8
-// strings; the bool results say "clicked" / "changed" / "open"). Mods will draw their panels with the same table.
+// strings; the bool results say "clicked" / "changed" / "open").
 typedef struct Pcsx2GsUi
 {
     uint32_t version;
@@ -83,6 +104,33 @@ typedef struct Pcsx2GsUi
     void (*set_next_width)(float width); // width of the next item (0 = default)
     void (*begin_disabled)(int disabled);
     void (*end_disabled)(void);
+    // version 5 (Mod SDK v5 Phase 5A)
+    int (*slider_float)(const char *label, float *value, float min, float max, const char *format, uint32_t flags);
+    int (*slider_int)(const char *label, int *value, int min, int max, const char *format, uint32_t flags);
+    int (*drag_float)(const char *label, float *value, float speed, float min, float max, const char *format,
+                      uint32_t flags);
+    int (*color_edit3)(const char *label, float rgb[3], uint32_t flags);
+    int (*color_edit4)(const char *label, float rgba[4], uint32_t flags);
+    int (*input_text)(const char *label, char *buf, uint32_t buf_size, uint32_t flags);
+    int (*collapsing_header)(const char *label, uint32_t flags);
+    int (*tree_node)(const char *label, uint32_t flags);
+    void (*tree_pop)(void);
+    int (*is_item_hovered)(uint32_t flags);
+    void (*set_tooltip)(const char *text);
+    void (*set_item_tooltip)(const char *text);
+    int (*begin_table)(const char *id, int columns, uint32_t flags);
+    void (*table_setup_column)(const char *label, uint32_t flags, float width_or_weight);
+    void (*table_headers_row)(void);
+    int (*table_next_column)(void);
+    void (*table_next_row)(void);
+    void (*end_table)(void);
+    void (*push_item_width)(float width);
+    void (*pop_item_width)(void);
+    void (*progress_bar)(float fraction, float width, float height, const char *overlay);
+    float (*avail_width)(void);
+    float (*avail_height)(void);
+    int (*wants_text_input)(void);
+    const Pcsx2GsHudDraw *(*hud_draw)(void);
 } Pcsx2GsUi;
 
 typedef void (*Pcsx2GsMenuFn)(const Pcsx2GsUi *ui, void *user);
@@ -97,6 +145,8 @@ typedef struct Pcsx2GsMenuInput
     float wheel;            // notches since the last input (positive = up)
     uint32_t keys;          // PCSX2GS_KEY_* bits held
     uint32_t pad;           // PCSX2GS_PAD_* bits held (any controller)
+    uint32_t char_count;    // Unicode codepoints typed since the last input (0..16)
+    uint32_t chars[16];     // UTF-32 codepoints
 } Pcsx2GsMenuInput;
 
 enum
@@ -104,6 +154,9 @@ enum
     PCSX2GS_KEY_UP = 1u << 0, PCSX2GS_KEY_DOWN = 1u << 1, PCSX2GS_KEY_LEFT = 1u << 2, PCSX2GS_KEY_RIGHT = 1u << 3,
     PCSX2GS_KEY_ENTER = 1u << 4, PCSX2GS_KEY_SPACE = 1u << 5, PCSX2GS_KEY_ESCAPE = 1u << 6, PCSX2GS_KEY_TAB = 1u << 7,
     PCSX2GS_KEY_SHIFT = 1u << 8, PCSX2GS_KEY_CTRL = 1u << 9,
+    PCSX2GS_KEY_BACKSPACE = 1u << 10, PCSX2GS_KEY_DELETE = 1u << 11, PCSX2GS_KEY_HOME = 1u << 12, PCSX2GS_KEY_END = 1u << 13,
+    PCSX2GS_KEY_A = 1u << 14, PCSX2GS_KEY_C = 1u << 15, PCSX2GS_KEY_V = 1u << 16, PCSX2GS_KEY_X = 1u << 17,
+    PCSX2GS_KEY_Z = 1u << 18,
     PCSX2GS_PAD_UP = 1u << 0, PCSX2GS_PAD_DOWN = 1u << 1, PCSX2GS_PAD_LEFT = 1u << 2, PCSX2GS_PAD_RIGHT = 1u << 3,
     PCSX2GS_PAD_ACCEPT = 1u << 4, PCSX2GS_PAD_BACK = 1u << 5, PCSX2GS_PAD_L1 = 1u << 6, PCSX2GS_PAD_R1 = 1u << 7,
 };

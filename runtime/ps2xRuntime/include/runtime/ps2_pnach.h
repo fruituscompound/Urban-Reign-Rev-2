@@ -46,9 +46,11 @@ namespace ps2x::pnach
     int addGroup(const std::string &name, const std::string &pnachText, bool enabled);
     void setGroupEnabled(int id, bool enabled); // any thread; the place 0/2 lines run again at the next vblank
     [[nodiscard]] bool groupEnabled(int id);
-    // Code to run at every vblank on the EE thread, right after the patches (mods' frame callbacks). Register before
-    // the game starts.
+    void removeGroup(int id); // disables and clears a mod patch group (Mod SDK v5 unload / hot-reload)
+    // Code to run at every vblank on the EE thread, right after the patches (mods' frame callbacks).
     void addFrameHook(std::function<void()> hook);
+    void addFrameHookOwned(const void *owner, std::function<void()> hook);
+    void removeFrameHooksByOwner(const void *owner);
     // The "patches reloaded" line for the on-screen message (true while it is shown; alpha fades it out).
     [[nodiscard]] bool overlayMessage(std::string &text, float &alpha);
 }

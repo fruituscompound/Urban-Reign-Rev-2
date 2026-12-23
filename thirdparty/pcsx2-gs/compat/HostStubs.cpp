@@ -64,6 +64,7 @@ namespace
     void *g_menuUser = nullptr;
     Pcsx2GsMenuInput g_menuInput{};
     float g_menuWheel = 0.0f;
+    std::vector<uint32_t> g_menuChars;
 
     int UiBeginWindow(const char *title, int *open, float width, float height)
     {
@@ -141,11 +142,233 @@ namespace
     void UiBeginDisabled(int disabled) { ImGui::BeginDisabled(disabled != 0); }
     void UiEndDisabled() { ImGui::EndDisabled(); }
 
-    const Pcsx2GsUi g_ui = {2u, UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
+    // Mod SDK v5 Phase 5A widgets (flag bits match URBAN_MOD_UI_* in urban_mod_api.h)
+    ImGuiSliderFlags ToSliderFlags(uint32_t flags)
+    {
+        ImGuiSliderFlags out = ImGuiSliderFlags_None;
+        if (flags & (1u << 1)) out |= ImGuiSliderFlags_Logarithmic;
+        if (flags & (1u << 2)) out |= ImGuiSliderFlags_AlwaysClamp;
+        return out;
+    }
+
+    int UiSliderFloat(const char *label, float *value, float min, float max, const char *format, uint32_t flags)
+    {
+        if (!value)
+            return 0;
+        return ImGui::SliderFloat(label ? label : "", value, min, max, format ? format : "%.3f", ToSliderFlags(flags)) ? 1 : 0;
+    }
+
+    int UiSliderInt(const char *label, int *value, int min, int max, const char *format, uint32_t flags)
+    {
+        if (!value)
+            return 0;
+        return ImGui::SliderInt(label ? label : "", value, min, max, format ? format : "%d", ToSliderFlags(flags)) ? 1 : 0;
+    }
+
+    int UiDragFloat(const char *label, float *value, float speed, float min, float max, const char *format, uint32_t flags)
+    {
+        if (!value)
+            return 0;
+        const bool noClamp = (flags & (1u << 0)) != 0u;
+        return ImGui::DragFloat(label ? label : "", value, speed, noClamp ? 0.0f : min, noClamp ? 0.0f : max,
+                                format ? format : "%.3f", ToSliderFlags(flags)) ? 1 : 0;
+    }
+
+    ImGuiColorEditFlags ToColorFlags(uint32_t flags)
+    {
+        ImGuiColorEditFlags out = ImGuiColorEditFlags_None;
+        if (flags & (1u << 0)) out |= ImGuiColorEditFlags_NoAlpha;
+        if (flags & (1u << 1)) out |= ImGuiColorEditFlags_NoInputs;
+        if (flags & (1u << 2)) out |= ImGuiColorEditFlags_DisplayHSV;
+        return out;
+    }
+
+    int UiColorEdit3(const char *label, float rgb[3], uint32_t flags)
+    {
+        if (!rgb)
+            return 0;
+        return ImGui::ColorEdit3(label ? label : "", rgb, ToColorFlags(flags)) ? 1 : 0;
+    }
+
+    int UiColorEdit4(const char *label, float rgba[4], uint32_t flags)
+    {
+        if (!rgba)
+            return 0;
+        return ImGui::ColorEdit4(label ? label : "", rgba, ToColorFlags(flags)) ? 1 : 0;
+    }
+
+    int UiInputText(const char *label, char *buf, uint32_t bufSize, uint32_t flags)
+    {
+        if (!buf || bufSize == 0u)
+            return 0;
+        ImGuiInputTextFlags imFlags = ImGuiInputTextFlags_None;
+        if (flags & (1u << 0)) imFlags |= ImGuiInputTextFlags_EnterReturnsTrue;
+        if (flags & (1u << 1)) imFlags |= ImGuiInputTextFlags_CharsDecimal;
+        if (flags & (1u << 2)) imFlags |= ImGuiInputTextFlags_ReadOnly;
+        if (flags & (1u << 3)) imFlags |= ImGuiInputTextFlags_Password;
+        return ImGui::InputText(label ? label : "", buf, static_cast<size_t>(bufSize), imFlags) ? 1 : 0;
+    }
+
+    ImGuiTreeNodeFlags ToTreeFlags(uint32_t flags)
+    {
+        ImGuiTreeNodeFlags out = ImGuiTreeNodeFlags_None;
+        if (flags & (1u << 0)) out |= ImGuiTreeNodeFlags_DefaultOpen;
+        return out;
+    }
+
+    int UiCollapsingHeader(const char *label, uint32_t flags)
+    {
+        return ImGui::CollapsingHeader(label ? label : "", ToTreeFlags(flags)) ? 1 : 0;
+    }
+
+    int UiTreeNode(const char *label, uint32_t flags)
+    {
+        return ImGui::TreeNodeEx(label ? label : "", ToTreeFlags(flags)) ? 1 : 0;
+    }
+
+    void UiTreePop() { ImGui::TreePop(); }
+
+    int UiIsItemHovered(uint32_t flags)
+    {
+        ImGuiHoveredFlags imFlags = ImGuiHoveredFlags_None;
+        if (flags & (1u << 0)) imFlags |= ImGuiHoveredFlags_AllowWhenDisabled;
+        return ImGui::IsItemHovered(imFlags) ? 1 : 0;
+    }
+
+    void UiSetTooltip(const char *text) { ImGui::SetTooltip("%s", text ? text : ""); }
+    void UiSetItemTooltip(const char *text) { ImGui::SetItemTooltip("%s", text ? text : ""); }
+
+    int UiBeginTable(const char *id, int columns, uint32_t flags)
+    {
+        if (columns <= 0)
+            return 0;
+        ImGuiTableFlags imFlags = ImGuiTableFlags_None;
+        if (flags & (1u << 0)) imFlags |= ImGuiTableFlags_Borders;
+        if (flags & (1u << 1)) imFlags |= ImGuiTableFlags_RowBg;
+        if (flags & (1u << 2)) imFlags |= ImGuiTableFlags_Resizable;
+        if (flags & (1u << 3)) imFlags |= ImGuiTableFlags_ScrollY;
+        if (flags & (1u << 4)) imFlags |= ImGuiTableFlags_SizingStretchSame;
+        return ImGui::BeginTable(id ? id : "##table", columns, imFlags) ? 1 : 0;
+    }
+
+    void UiTableSetupColumn(const char *label, uint32_t flags, float widthOrWeight)
+    {
+        ImGuiTableColumnFlags imFlags = ImGuiTableColumnFlags_None;
+        if (flags & (1u << 0)) imFlags |= ImGuiTableColumnFlags_WidthFixed;
+        if (flags & (1u << 1)) imFlags |= ImGuiTableColumnFlags_NoHeaderLabel;
+        ImGui::TableSetupColumn(label ? label : "", imFlags, widthOrWeight);
+    }
+
+    void UiTableHeadersRow() { ImGui::TableHeadersRow(); }
+    int UiTableNextColumn() { return ImGui::TableNextColumn() ? 1 : 0; }
+    void UiTableNextRow() { ImGui::TableNextRow(); }
+    void UiEndTable() { ImGui::EndTable(); }
+
+    void UiPushItemWidth(float width)
+    {
+        ImGui::PushItemWidth(width != 0.0f ? width * ImGui::GetStyle().FontScaleMain : 0.0f);
+    }
+
+    void UiPopItemWidth() { ImGui::PopItemWidth(); }
+
+    void UiProgressBar(float fraction, float width, float height, const char *overlay)
+    {
+        const float scale = ImGui::GetStyle().FontScaleMain;
+        const float w = width > 0.0f ? width * scale : (width == 0.0f ? -FLT_MIN : width);
+        const float h = height > 0.0f ? height * scale : 0.0f;
+        ImGui::ProgressBar(fraction, ImVec2(w, h), overlay);
+    }
+
+    float UiAvailWidth() { return ImGui::GetContentRegionAvail().x; }
+    float UiAvailHeight() { return ImGui::GetContentRegionAvail().y; }
+    int UiWantsTextInput() { return ImGui::GetIO().WantTextInput ? 1 : 0; }
+
+    // Free 2D HUD overlay primitives (drawn on BackgroundDrawList: over game image, under F2 menu & mod windows)
+    void HudText(float x, float y, uint32_t rgba, float size, const char *utf8)
+    {
+        if (!utf8 || !*utf8)
+            return;
+        ImFont *font = g_osdFont ? g_osdFont : ImGui::GetFont();
+        const float fontSize = size > 0.0f ? size : ImGui::GetFontSize();
+        ImGui::GetBackgroundDrawList()->AddText(font, fontSize, ImVec2(x, y), static_cast<ImU32>(rgba), utf8);
+    }
+
+    float HudTextWidth(const char *utf8, float size)
+    {
+        if (!utf8 || !*utf8)
+            return 0.0f;
+        ImFont *font = g_osdFont ? g_osdFont : ImGui::GetFont();
+        const float fontSize = size > 0.0f ? size : ImGui::GetFontSize();
+        return font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, utf8).x;
+    }
+
+    void HudRectFilled(float x0, float y0, float x1, float y1, uint32_t rgba, float rounding)
+    {
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), static_cast<ImU32>(rgba), rounding);
+    }
+
+    void HudRectOutline(float x0, float y0, float x1, float y1, uint32_t rgba, float rounding, float thickness)
+    {
+        ImGui::GetBackgroundDrawList()->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), static_cast<ImU32>(rgba), rounding,
+                                                thickness > 0.0f ? thickness : 1.0f, 0);
+    }
+
+    void HudLine(float x0, float y0, float x1, float y1, uint32_t rgba, float thickness)
+    {
+        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), static_cast<ImU32>(rgba),
+                                                thickness > 0.0f ? thickness : 1.0f);
+    }
+
+    void HudCircleFilled(float cx, float cy, float radius, uint32_t rgba)
+    {
+        ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(cx, cy), radius, static_cast<ImU32>(rgba));
+    }
+
+    void HudCircleOutline(float cx, float cy, float radius, uint32_t rgba, float thickness)
+    {
+        ImGui::GetBackgroundDrawList()->AddCircle(ImVec2(cx, cy), radius, static_cast<ImU32>(rgba), 0,
+                                                  thickness > 0.0f ? thickness : 1.0f);
+    }
+
+    void HudTriangleFilled(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t rgba)
+    {
+        ImGui::GetBackgroundDrawList()->AddTriangleFilled(ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(x2, y2),
+                                                          static_cast<ImU32>(rgba));
+    }
+
+    void HudPushClip(float x0, float y0, float x1, float y1)
+    {
+        ImGui::GetBackgroundDrawList()->PushClipRect(ImVec2(x0, y0), ImVec2(x1, y1), true);
+    }
+
+    void HudPopClip()
+    {
+        ImGui::GetBackgroundDrawList()->PopClipRect();
+    }
+
+    Pcsx2GsHudDraw g_hudDraw = {5u, 0u, 0.0f, 0.0f, 1.0f, 0.0f,
+                                HudText, HudTextWidth, HudRectFilled, HudRectOutline, HudLine,
+                                HudCircleFilled, HudCircleOutline, HudTriangleFilled, HudPushClip, HudPopClip};
+
+    const Pcsx2GsHudDraw *UiHudDraw()
+    {
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        g_hudDraw.screen_width = display.x;
+        g_hudDraw.screen_height = display.y;
+        g_hudDraw.ui_scale = std::clamp(display.y / 900.0f, 0.7f, 1.8f);
+        return &g_hudDraw;
+    }
+
+    const Pcsx2GsUi g_ui = {5u, UiBeginWindow, UiEndWindow, UiBeginTabBar, UiEndTabBar, UiBeginTab, UiEndTab, UiText,
                             UiTextWrapped, UiTextDisabled, UiTextColored, UiHeading, UiCheckbox, UiButton, UiSameLine,
                             UiSeparator, UiSpacing, UiBeginChild, UiEndChild, UiPushId, UiPopId, UiCombo, UiRadio,
                             UiSmallButton, UiSeparatorText, UiIndent, UiUnindent, UiSetNextWidth, UiBeginDisabled,
-                            UiEndDisabled};
+                            UiEndDisabled,
+                            UiSliderFloat, UiSliderInt, UiDragFloat, UiColorEdit3, UiColorEdit4, UiInputText,
+                            UiCollapsingHeader, UiTreeNode, UiTreePop, UiIsItemHovered, UiSetTooltip, UiSetItemTooltip,
+                            UiBeginTable, UiTableSetupColumn, UiTableHeadersRow, UiTableNextColumn, UiTableNextRow,
+                            UiEndTable, UiPushItemWidth, UiPopItemWidth, UiProgressBar, UiAvailWidth, UiAvailHeight,
+                            UiWantsTextInput, UiHudDraw};
 
     // The menu's look: ImGui's dark style with the launcher's red.
     void ApplyMenuStyle()
@@ -182,16 +405,21 @@ namespace
         Pcsx2GsMenuInput input;
         float wheel;
         bool active;
+        std::vector<uint32_t> chars;
         {
             std::lock_guard<std::mutex> lock(g_menuMutex);
             input = g_menuInput;
             wheel = g_menuWheel;
             g_menuWheel = 0.0f;
+            chars.swap(g_menuChars);
             active = g_menuDraw != nullptr;
         }
         ImGuiIO &io = ImGui::GetIO();
         if (!active)
-            input = Pcsx2GsMenuInput{-FLT_MAX, -FLT_MAX};
+        {
+            input = Pcsx2GsMenuInput{-FLT_MAX, -FLT_MAX, 0u, 0.0f, 0u, 0u, 0u, {}};
+            chars.clear();
+        }
         io.AddMousePosEvent(input.mouse_x, input.mouse_y);
         for (int button = 0; button < 3; ++button)
             io.AddMouseButtonEvent(button, (input.mouse_buttons >> button) & 1u);
@@ -208,6 +436,15 @@ namespace
         key(ImGuiKey_Tab, input.keys, PCSX2GS_KEY_TAB);
         key(ImGuiMod_Shift, input.keys, PCSX2GS_KEY_SHIFT);
         key(ImGuiMod_Ctrl, input.keys, PCSX2GS_KEY_CTRL);
+        key(ImGuiKey_Backspace, input.keys, PCSX2GS_KEY_BACKSPACE);
+        key(ImGuiKey_Delete, input.keys, PCSX2GS_KEY_DELETE);
+        key(ImGuiKey_Home, input.keys, PCSX2GS_KEY_HOME);
+        key(ImGuiKey_End, input.keys, PCSX2GS_KEY_END);
+        key(ImGuiKey_A, input.keys, PCSX2GS_KEY_A);
+        key(ImGuiKey_C, input.keys, PCSX2GS_KEY_C);
+        key(ImGuiKey_V, input.keys, PCSX2GS_KEY_V);
+        key(ImGuiKey_X, input.keys, PCSX2GS_KEY_X);
+        key(ImGuiKey_Z, input.keys, PCSX2GS_KEY_Z);
         key(ImGuiKey_GamepadDpadUp, input.pad, PCSX2GS_PAD_UP);
         key(ImGuiKey_GamepadDpadDown, input.pad, PCSX2GS_PAD_DOWN);
         key(ImGuiKey_GamepadDpadLeft, input.pad, PCSX2GS_PAD_LEFT);
@@ -216,6 +453,8 @@ namespace
         key(ImGuiKey_GamepadFaceRight, input.pad, PCSX2GS_PAD_BACK);
         key(ImGuiKey_GamepadL1, input.pad, PCSX2GS_PAD_L1);
         key(ImGuiKey_GamepadR1, input.pad, PCSX2GS_PAD_R1);
+        for (uint32_t cp : chars)
+            io.AddInputCharacter(cp);
     }
 }
 
@@ -232,6 +471,12 @@ void pcsx2gs::MenuInput(const Pcsx2GsMenuInput *input)
         return;
     std::lock_guard<std::mutex> lock(g_menuMutex);
     g_menuWheel += input->wheel;
+    const uint32_t count = std::min<uint32_t>(input->char_count, 16u);
+    for (uint32_t i = 0; i < count && g_menuChars.size() < 64u; ++i)
+    {
+        if (input->chars[i] != 0u)
+            g_menuChars.push_back(input->chars[i]);
+    }
     g_menuInput = *input;
 }
 

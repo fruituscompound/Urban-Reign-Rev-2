@@ -27,6 +27,8 @@ public:
     void setAudioReady(bool ready);
     void submitPcm(std::span<const int16_t> samples);
     void resetPcm();
+    // Mod SDK v5: pause / resume the output while a mod pauses the game (time scale 0).
+    void setPaused(bool paused);
 
 private:
     struct DecodedSample

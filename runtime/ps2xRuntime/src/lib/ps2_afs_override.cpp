@@ -230,7 +230,15 @@ std::shared_ptr<PS2AfsOverride> PS2AfsOverride::mount(
     const PS2CdImage &image,
     const std::vector<std::filesystem::path> &overrideRoots)
 {
-    if (!image.isOpen() || overrideRoots.empty())
+    return mountWithRuntime(image, overrideRoots, {});
+}
+
+std::shared_ptr<PS2AfsOverride> PS2AfsOverride::mountWithRuntime(
+    const PS2CdImage &image,
+    const std::vector<std::filesystem::path> &overrideRoots,
+    const std::vector<RuntimeEntry> &runtimeOverrides)
+{
+    if (!image.isOpen() || (overrideRoots.empty() && runtimeOverrides.empty()))
         return nullptr;
 
     const std::vector<RootIsoFile> afsFiles = scanRootAfsFiles(image);
@@ -246,8 +254,27 @@ std::shared_ptr<PS2AfsOverride> PS2AfsOverride::mount(
 
     for (const RootIsoFile &rf : afsFiles)
     {
+        uint32_t archiveId = UINT32_MAX;
+        if (rf.nameUpper == "DVD000.AFS")
+            archiveId = 0u;
+        else if (rf.nameUpper == "DVD001.AFS")
+            archiveId = 1u;
+
+        bool hasRuntimeForArchive = false;
+        if (archiveId != UINT32_MAX)
+        {
+            for (const RuntimeEntry &re : runtimeOverrides)
+            {
+                if (re.archiveId == archiveId)
+                {
+                    hasRuntimeForArchive = true;
+                    break;
+                }
+            }
+        }
+
         const std::vector<std::filesystem::path> archiveDirs = findMatchingArchiveDirs(overrideRoots, rf.nameUpper);
-        if (archiveDirs.empty())
+        if (archiveDirs.empty() && !hasRuntimeForArchive)
             continue;
 
         const uint64_t afsDiscBase = static_cast<uint64_t>(rf.lba) * kSectorSize;
@@ -346,6 +373,7 @@ std::shared_ptr<PS2AfsOverride> PS2AfsOverride::mount(
             uint32_t index = 0;
             std::filesystem::path hostPath;
             uint32_t fileSize = 0;
+            bool isRuntime = false;
         };
         std::unordered_map<uint32_t, PendingOverride> matchedByIndex;
 
@@ -390,8 +418,25 @@ std::shared_ptr<PS2AfsOverride> PS2AfsOverride::mount(
 
                 if (matchedByIndex.find(afsIdx) == matchedByIndex.end())
                 {
-                    matchedByIndex.emplace(afsIdx, PendingOverride{afsIdx, entry.path(), static_cast<uint32_t>(fsize64)});
+                    matchedByIndex.emplace(afsIdx, PendingOverride{afsIdx, entry.path(), static_cast<uint32_t>(fsize64), false});
                 }
+            }
+        }
+
+        // Apply Mod SDK v5 runtime overrides (take precedence over loose-file overrides).
+        if (archiveId != UINT32_MAX)
+        {
+            for (const RuntimeEntry &re : runtimeOverrides)
+            {
+                if (re.archiveId != archiveId || re.fileIndex >= entryCount)
+                    continue;
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(re.hostPath, ec))
+                    continue;
+                const uint64_t fsize64 = std::filesystem::file_size(re.hostPath, ec);
+                if (ec || fsize64 > std::numeric_limits<uint32_t>::max())
+                    continue;
+                matchedByIndex[re.fileIndex] = PendingOverride{re.fileIndex, re.hostPath, static_cast<uint32_t>(fsize64), true};
             }
         }
 
@@ -470,6 +515,7 @@ std::shared_ptr<PS2AfsOverride> PS2AfsOverride::mount(
             rec.overrideSize = ov.fileSize;
             rec.virtualDiscOffset = newDiscOff;
             rec.inPlace = canPlaceInPlace;
+            rec.runtime = ov.isRuntime;
             rec.hostPath = ov.hostPath;
             layer->m_mounted.push_back(std::move(rec));
         }
@@ -686,4 +732,143 @@ size_t PS2AfsOverride::patchUrbanFnccTables(uint8_t *rdram, uint32_t ramSize) co
         }
     }
     return totalPatched;
+}
+
+size_t PS2AfsOverride::patchUrbanFnccEntry(uint8_t *rdram,
+                                           uint32_t ramSize,
+                                           uint32_t archiveId,
+                                           uint32_t fileIndex,
+                                           uint32_t newSize)
+{
+    constexpr uint32_t kDvd000FnccAddr = 0x00656928u;
+    constexpr uint32_t kDvd001FnccAddr = 0x0065C040u;
+
+    const uint32_t tableAddr = (archiveId == 0u) ? kDvd000FnccAddr : (archiveId == 1u ? kDvd001FnccAddr : 0u);
+    if (!rdram || tableAddr == 0u || tableAddr + 16u > ramSize)
+        return 0u;
+
+    const uint8_t *base = rdram + tableAddr;
+    if (std::memcmp(base, "fncc", 4u) != 0)
+        return 0u;
+    const uint16_t nfile = readLe16(base + 12u);
+    if (fileIndex >= nfile)
+        return 0u;
+
+    std::unordered_map<uint32_t, uint32_t> single;
+    single.emplace(fileIndex, newSize);
+    return patchOneFnccTable(rdram, ramSize, tableAddr, nfile, single);
+}
+
+bool PS2AfsOverride::getEntryInfo(const PS2CdImage &image, uint32_t archiveId, uint32_t fileIndex, EntryInfo &out)
+{
+    out = {};
+    if (!image.isOpen() || (archiveId != 0u && archiveId != 1u))
+        return false;
+
+    const char *archName = (archiveId == 0u) ? "DVD000.AFS" : "DVD001.AFS";
+    PS2CdImage::Entry cdEntry{};
+    if (!image.find(archName, cdEntry) || cdEntry.directory)
+        return false;
+
+    const uint64_t afsDiscBase = static_cast<uint64_t>(cdEntry.lba) * kSectorSize;
+    uint8_t hdr[8]{};
+    if (!image.readRaw(afsDiscBase, hdr, sizeof(hdr)) || std::memcmp(hdr, "AFS\0", 4u) != 0)
+        return false;
+
+    const uint32_t entryCount = readLe32(hdr + 4u);
+    if (fileIndex >= entryCount)
+        return false;
+
+    uint8_t tocRec[8]{};
+    if (!image.readRaw(afsDiscBase + 8ull + static_cast<uint64_t>(fileIndex) * 8ull, tocRec, sizeof(tocRec)))
+        return false;
+
+    out.archiveId = archiveId;
+    out.fileIndex = fileIndex;
+    out.originalOffset = readLe32(tocRec);
+    out.originalSize = readLe32(tocRec + 4u);
+    out.currentSize = out.originalSize;
+    out.overridden = false;
+    out.runtime = false;
+
+    // Optional filename from AFS directory table.
+    uint8_t dirRec[8]{};
+    if (image.readRaw(afsDiscBase + 8ull + static_cast<uint64_t>(entryCount) * 8ull, dirRec, sizeof(dirRec)))
+    {
+        const uint32_t dirOff = readLe32(dirRec);
+        const uint32_t dirSize = readLe32(dirRec + 4u);
+        if (dirOff != 0u && static_cast<uint64_t>(fileIndex + 1u) * 48ull <= dirSize)
+        {
+            char nameBuf[32]{};
+            if (image.readRaw(afsDiscBase + dirOff + static_cast<uint64_t>(fileIndex) * 48ull, nameBuf, sizeof(nameBuf)))
+            {
+                size_t len = 0u;
+                while (len < sizeof(nameBuf) && nameBuf[len] != '\0')
+                    ++len;
+                out.name.assign(nameBuf, len);
+            }
+        }
+    }
+
+    if (const auto layer = image.afsOverride())
+    {
+        for (const MountedOverride &mo : layer->mountedOverrides())
+        {
+            if (mo.archiveName == archName && mo.afsIndex == fileIndex)
+            {
+                out.currentSize = mo.overrideSize;
+                out.overridden = true;
+                out.runtime = mo.runtime;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+int32_t PS2AfsOverride::readEntry(const PS2CdImage &image,
+                                  uint32_t archiveId,
+                                  uint32_t fileIndex,
+                                  uint32_t offset,
+                                  void *out,
+                                  uint32_t capacity)
+{
+    if (!image.isOpen() || (archiveId != 0u && archiveId != 1u))
+        return -1;
+    if (capacity > 0u && !out)
+        return -1;
+
+    const char *archName = (archiveId == 0u) ? "DVD000.AFS" : "DVD001.AFS";
+    PS2CdImage::Entry cdEntry{};
+    if (!image.find(archName, cdEntry) || cdEntry.directory)
+        return -1;
+
+    const uint64_t afsDiscBase = static_cast<uint64_t>(cdEntry.lba) * kSectorSize;
+    uint8_t hdr[8]{};
+    if (!image.read(afsDiscBase, hdr, sizeof(hdr)) || std::memcmp(hdr, "AFS\0", 4u) != 0)
+        return -1;
+
+    const uint32_t entryCount = readLe32(hdr + 4u);
+    if (fileIndex >= entryCount)
+        return -1;
+
+    // Read current (potentially overridden) TOC entry via image.read().
+    uint8_t tocRec[8]{};
+    if (!image.read(afsDiscBase + 8ull + static_cast<uint64_t>(fileIndex) * 8ull, tocRec, sizeof(tocRec)))
+        return -1;
+
+    const uint32_t curOff = readLe32(tocRec);
+    const uint32_t curSize = readLe32(tocRec + 4u);
+    if (offset >= curSize)
+        return 0;
+
+    const uint32_t avail = curSize - offset;
+    const uint32_t toRead = std::min(capacity, avail);
+    if (toRead == 0u)
+        return 0;
+
+    if (!image.read(afsDiscBase + static_cast<uint64_t>(curOff) + offset, out, toRead))
+        return -1;
+
+    return static_cast<int32_t>(toRead);
 }

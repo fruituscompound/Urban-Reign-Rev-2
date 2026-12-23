@@ -18,9 +18,16 @@ public:
     // Returns guest EE address (>= baseAddress), or 0 on failure.
     uint32_t alloc(uint32_t size, uint32_t align = 16u);
 
+    // Owner-tagged allocation (Mod SDK v5 hot-reload / unload cleanup).
+    uint32_t allocOwned(const void *owner, uint32_t size, uint32_t align = 16u);
+
     // Frees a previously allocated block and coalesces adjacent free regions.
     // Returns true if guestAddr matched a live allocation.
     bool free(uint32_t guestAddr);
+
+    // Frees all live blocks allocated with the given non-null owner tag.
+    // Returns the number of blocks freed.
+    size_t freeByOwner(const void *owner);
 
     void reset();
 
@@ -34,6 +41,7 @@ private:
     {
         uint32_t addr = 0;
         uint32_t size = 0;
+        const void *owner = nullptr;
     };
 
     uint32_t m_base = 0;

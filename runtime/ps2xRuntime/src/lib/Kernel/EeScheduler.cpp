@@ -193,6 +193,7 @@ void ps2xWakeEeForGsInterrupt() noexcept
     cv->notify_one();
 }
 
+#include "runtime/ps2_mod_control.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdarg>
@@ -2565,6 +2566,13 @@ void EeScheduler::processDueDeadlines()
                 ps2x::asyncvif::traceEvent('Q');
                 return;
             }
+            // Mod SDK v5: a vblank held by a mod's pause (time scale 0) goes ahead once a frame step or a scale > 0
+            // arrives; until then it keeps waiting (in slices, so a missed wake-up cannot hold it forever).
+            const bool modReleased = vblankDue && ps2x::modtime::heldVblankReleased();
+            if (modReleased)
+                pacingDeadline = now;
+            else if (vblankDue && now < pacingDeadline && ps2x::modtime::paused())
+                pacingDeadline = std::min(pacingDeadline, now + std::chrono::milliseconds(4));
             if (now < pacingDeadline)
             {
                 if (!g_pacingCv.load(std::memory_order_relaxed))
@@ -2654,6 +2662,7 @@ void EeScheduler::processDueDeadlines()
         {
             if (scheduled.event.type == EeEventType::VBlankStart)
             {
+                ps2x::modtime::noteVblankProcessed();
                 // MTVU timing model: no catch-up beyond 2 ms of jitter. Catching up 2 fields after a late frame fired the
                 // next vblank right after this one; a frame that needs ~18 ms of rendering then got 2 vblanks and the next
                 // got none, so every image stayed 2 refreshes on screen and the next was skipped (~37 distinct images/s
@@ -2670,8 +2679,16 @@ void EeScheduler::processDueDeadlines()
                 scheduleEvent(scheduled.deadlineCycle + kVBlankDurationCycles,
                               hostStart + kVBlankDuration,
                               EeEvent{EeEventType::VBlankEnd, 0, m_vsyncTick + 1u});
-                scheduleEvent(scheduled.deadlineCycle + vblankPeriodCycles(),
-                              lockToHostVsync(hostStart + vblankPeriod()),
+                std::chrono::steady_clock::time_point nextVblank = lockToHostVsync(hostStart + vblankPeriod());
+                if (ps2x::modtime::effectiveScale() != 1.0f)
+                {
+                    // Mod SDK v5 time scale: real-time period / scale (the emulated cycles stay the same).
+                    const int64_t baseNs = std::chrono::duration_cast<std::chrono::nanoseconds>(hostStart.time_since_epoch()).count();
+                    const int64_t targetNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nextVblank.time_since_epoch()).count();
+                    nextVblank = std::chrono::steady_clock::time_point(
+                        std::chrono::nanoseconds(ps2x::modtime::adjustVblankDeadlineNs(baseNs, targetNs)));
+                }
+                scheduleEvent(scheduled.deadlineCycle + vblankPeriodCycles(), nextVblank,
                               EeEvent{EeEventType::VBlankStart, 0, 0});
                 m_pacingRefCycle = scheduled.deadlineCycle;
                 m_pacingRefTime = hostStart;

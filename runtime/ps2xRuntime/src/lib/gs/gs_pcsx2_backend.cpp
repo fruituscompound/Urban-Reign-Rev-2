@@ -41,6 +41,7 @@ namespace
 {
     const Pcsx2GsApi *g_api = nullptr;
     void(PS2X_PCSX2GS_CALL *g_setAspect)(uint32_t) = nullptr; // pcsx2gs_set_aspect, when the library has it
+    void(PS2X_PCSX2GS_CALL *g_setPostProcess)(int, uint32_t, float, float, float, float) = nullptr; // pcsx2gs_set_post_process
     const std::chrono::steady_clock::time_point g_processStart = std::chrono::steady_clock::now();
 #if defined(_WIN32)
     HWND g_parent = nullptr;
@@ -242,6 +243,7 @@ bool GSPcsx2Backend::Requested()
         const auto getApi = reinterpret_cast<Pcsx2GsGetApiFn>(symbol("pcsx2gs_get_api"));
         g_api = getApi ? getApi(PCSX2GS_API_VERSION) : nullptr;
         g_setAspect = reinterpret_cast<void(PS2X_PCSX2GS_CALL *)(uint32_t)>(symbol("pcsx2gs_set_aspect"));
+        g_setPostProcess = reinterpret_cast<void(PS2X_PCSX2GS_CALL *)(int, uint32_t, float, float, float, float)>(symbol("pcsx2gs_set_post_process"));
         if (!g_api)
         {
             std::fprintf(stderr, "[gs] %s has no matching pcsx2gs_get_api (version %u); using the built-in GS\n",
@@ -364,6 +366,14 @@ void GSPcsx2Backend::SetMenuInput(const void *input)
 uint64_t GSPcsx2Backend::Presents()
 {
     return g_presents.load(std::memory_order_relaxed);
+}
+
+bool GSPcsx2Backend::SetPostProcess(bool active, uint32_t mask, float brightness, float contrast, float saturation, float gamma)
+{
+    if (!g_child || !g_setPostProcess)
+        return false;
+    g_setPostProcess(active ? 1 : 0, mask, brightness, contrast, saturation, gamma);
+    return true;
 }
 
 namespace
@@ -692,6 +702,7 @@ void GSPcsx2Backend::SetMenuInput(const void *) {}
 void GSPcsx2Backend::SetHostUiVisible(bool) {}
 bool GSPcsx2Backend::HostUiVisible() { return false; }
 uint64_t GSPcsx2Backend::Presents() { return 0u; }
+bool GSPcsx2Backend::SetPostProcess(bool, uint32_t, float, float, float, float) { return false; }
 GSPcsx2Backend::GSPcsx2Backend() = default;
 GSPcsx2Backend::~GSPcsx2Backend() = default;
 bool GSPcsx2Backend::EnsureOpen() { return false; }

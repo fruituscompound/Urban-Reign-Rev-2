@@ -30,7 +30,13 @@ namespace ps2x::pnach
         std::atomic<bool> g_onceAfterReload{false};
         std::atomic<bool> g_reloadRequested{false};
         std::atomic<uint64_t> g_writes{0u};
-        std::vector<std::function<void()>> g_frameHooks; // set before the game starts, run on the EE thread
+        struct FrameHookEntry
+        {
+            const void *owner = nullptr;
+            std::function<void()> fn;
+        };
+        std::mutex g_frameHooksMutex;
+        std::vector<FrameHookEntry> g_frameHooks;
 
         std::mutex g_messageMutex;
         std::string g_message;
@@ -478,7 +484,14 @@ namespace ps2x::pnach
         if (g_onceAfterReload.exchange(false, std::memory_order_acq_rel))
             g_writes.fetch_add(applyList(rdram, *list, true), std::memory_order_relaxed);
         const uint64_t count = list->empty() ? 0u : applyList(rdram, *list, false);
-        for (const auto &hook : g_frameHooks)
+        std::vector<std::function<void()>> hooksSnapshot;
+        {
+            std::lock_guard<std::mutex> lock(g_frameHooksMutex);
+            hooksSnapshot.reserve(g_frameHooks.size());
+            for (const auto &entry : g_frameHooks)
+                hooksSnapshot.push_back(entry.fn);
+        }
+        for (const auto &hook : hooksSnapshot)
             hook();
         if (list->empty())
             return;
@@ -533,8 +546,26 @@ namespace ps2x::pnach
 
     void addFrameHook(std::function<void()> hook)
     {
-        if (hook)
-            g_frameHooks.push_back(std::move(hook));
+        addFrameHookOwned(nullptr, std::move(hook));
+    }
+
+    void addFrameHookOwned(const void *owner, std::function<void()> hook)
+    {
+        if (!hook)
+            return;
+        std::lock_guard<std::mutex> lock(g_frameHooksMutex);
+        g_frameHooks.push_back(FrameHookEntry{owner, std::move(hook)});
+    }
+
+    void removeFrameHooksByOwner(const void *owner)
+    {
+        if (!owner)
+            return;
+        std::lock_guard<std::mutex> lock(g_frameHooksMutex);
+        g_frameHooks.erase(
+            std::remove_if(g_frameHooks.begin(), g_frameHooks.end(),
+                           [owner](const FrameHookEntry &e) { return e.owner == owner; }),
+            g_frameHooks.end());
     }
 
     int addGroup(const std::string &name, const std::string &pnachText, bool enabled)
@@ -575,6 +606,18 @@ namespace ps2x::pnach
     {
         std::lock_guard<std::mutex> lock(g_sourcesMutex);
         return id >= 0 && id < static_cast<int>(g_groups.size()) && g_groups[static_cast<size_t>(id)].enabled;
+    }
+
+    void removeGroup(int id)
+    {
+        std::lock_guard<std::mutex> lock(g_sourcesMutex);
+        if (id < 0 || id >= static_cast<int>(g_groups.size()))
+            return;
+        Group &g = g_groups[static_cast<size_t>(id)];
+        g.enabled = false;
+        g.patches.clear();
+        g.name.clear();
+        rebuild();
     }
 
     void requestReload()

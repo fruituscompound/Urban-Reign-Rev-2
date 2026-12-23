@@ -76,12 +76,21 @@ else()
         set(PLATFORM "Android" CACHE STRING "" FORCE)
     endif()
 
-    FetchContent_Declare(
-        raylib
-        GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
-        GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
-        GIT_PROGRESS TRUE
-    )
+    find_package(Git QUIET)
+    if(Git_FOUND)
+        FetchContent_Declare(
+            raylib
+            GIT_REPOSITORY "https://github.com/raysan5/raylib.git"
+            GIT_TAG "5.5" # we will migrate to 4.2.0 later, trust me it will be better
+            GIT_PROGRESS TRUE
+        )
+    else()
+        FetchContent_Declare(
+            raylib
+            URL "https://github.com/raysan5/raylib/archive/refs/tags/5.5.tar.gz"
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        )
+    endif()
     FetchContent_MakeAvailable(raylib)
 
     # SDL3 for the controllers only (ps2_host_gamepads.cpp: PCSX2's "SDL-<n>" numbering, vibration, PlayStation
@@ -117,17 +126,21 @@ else()
     endif()
 
     if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
-        FetchContent_Declare(
-            imgui
-            GIT_REPOSITORY https://github.com/ocornut/imgui.git
-            GIT_TAG "v1.92.7-docking"
-            GIT_SHALLOW TRUE
-        )
-        FetchContent_GetProperties(imgui)
-
-        if(NOT imgui_POPULATED)
-            FetchContent_Populate(imgui)
+        if(Git_FOUND)
+            FetchContent_Declare(
+                imgui
+                GIT_REPOSITORY https://github.com/ocornut/imgui.git
+                GIT_TAG "v1.92.7-docking"
+                GIT_SHALLOW TRUE
+            )
+        else()
+            FetchContent_Declare(
+                imgui
+                URL "https://github.com/ocornut/imgui/archive/refs/tags/v1.92.7-docking.tar.gz"
+                DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            )
         endif()
+        FetchContent_MakeAvailable(imgui)
 
         set(PS2X_IMGUI_SOURCE_DIR "${imgui_SOURCE_DIR}")
 
@@ -140,17 +153,21 @@ else()
         )
         target_include_directories(imgui PUBLIC "${PS2X_IMGUI_SOURCE_DIR}")
 
-        FetchContent_Declare(
-            rlImGui
-            GIT_REPOSITORY https://github.com/raylib-extras/rlImGui.git
-            GIT_TAG "Raylib_5_5"
-            GIT_SHALLOW TRUE
-        )
-        FetchContent_GetProperties(rlImGui)
-
-        if(NOT rlimgui_POPULATED)
-            FetchContent_Populate(rlImGui)
+        if(Git_FOUND)
+            FetchContent_Declare(
+                rlImGui
+                GIT_REPOSITORY https://github.com/raylib-extras/rlImGui.git
+                GIT_TAG "Raylib_5_5"
+                GIT_SHALLOW TRUE
+            )
+        else()
+            FetchContent_Declare(
+                rlImGui
+                URL "https://github.com/raylib-extras/rlImGui/archive/refs/tags/Raylib_5_5.tar.gz"
+                DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            )
         endif()
+        FetchContent_MakeAvailable(rlImGui)
 
         set(PS2X_RLIMGUI_SOURCE_DIR "${rlimgui_SOURCE_DIR}")
 
@@ -440,6 +457,7 @@ add_library(ps2_runtime STATIC
     src/lib/ps2_cd_image.cpp
     src/lib/ps2_afs_override.cpp
     src/lib/ps2_ext_ram.cpp
+    src/lib/ps2_mod_control.cpp
     src/lib/ps2_runtime.cpp
     src/lib/ps2_save_state.cpp
     src/lib/ps2_vif1_interpreter.cpp

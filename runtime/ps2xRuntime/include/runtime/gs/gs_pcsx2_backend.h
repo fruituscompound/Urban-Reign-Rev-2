@@ -36,6 +36,9 @@ public:
     static bool HostUiVisible();
     // Any thread: fields presented so far (the F3 counter's "Screen").
     static uint64_t Presents();
+    // Any thread: Mod SDK v5 runtime post-processing override (ShadeBoost).
+    // Returns true when PCSX2 GS is active and supports the override, false otherwise.
+    static bool SetPostProcess(bool active, uint32_t mask, float brightness, float contrast, float saturation, float gamma);
 
     GSPcsx2Backend();
     ~GSPcsx2Backend() override;

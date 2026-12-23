@@ -3,6 +3,7 @@
 #include "runtime/ps2_save_state.h"
 #include "runtime/ps2_pnach.h"
 #include "runtime/ps2_game_menu.h"
+#include "runtime/ps2_mod_control.h"
 #include "runtime/ps2_display_options.h"
 #include "ps2_log.h"
 #include "ps2_stubs.h"
@@ -1677,6 +1678,13 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
 
     if (!isCall)
     {
+        // Mod SDK v5 call_guest_function() return sentinel: unwind cleanly without reporting a missing function.
+        constexpr uint32_t kModCallSentinel = 0xFFFFFFF0u;
+        if (kind == GuestBranchKind::Return && targetPc == kModCallSentinel)
+        {
+            ctx->pc = kModCallSentinel;
+            return false;
+        }
         pushBranchEvent(2u, sourcePc, targetPc, ctx, 0u);
         ++g_guestJumpSerial;
         if (!hasFunction(targetPc))
@@ -2835,6 +2843,7 @@ void PS2Runtime::run()
 
     std::atomic<bool> gameThreadFinished{false};
     ps2_host_input::setFieldCounter(&m_memory.gs().vsyncTick);
+    ps2x::modtime::setFrameCounterAtomic(&m_memory.gs().vsyncTick);
     ps2_host_input::sample();
 
     auto runGameThreadBody = [&]()
@@ -3129,6 +3138,16 @@ void PS2Runtime::run()
         if (IsKeyPressed(KEY_F4))
             ps2x::pnach::requestReload(); // reload the enabled .pnach files
         ps2x::menu::hostTick();           // F2: the in-game menu
+        {
+            // Mod SDK v5: the audio output pauses while a mod pauses the game (time scale 0).
+            static bool modAudioPaused = false;
+            const bool wantPaused = ps2x::modtime::paused();
+            if (wantPaused != modAudioPaused)
+            {
+                modAudioPaused = wantPaused;
+                m_audioBackend.setPaused(wantPaused);
+            }
+        }
         if (IsKeyPressed(KEY_F5))
             ps2x::savestate::requestQuickSave();
         if (IsKeyPressed(KEY_F9))

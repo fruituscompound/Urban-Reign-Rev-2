@@ -709,11 +709,18 @@ namespace ps2_host_input
         }
 
         // 0..1: how far the element is pressed (keys and buttons are 0 or 1).
+        // Mod SDK v5 input capture (window thread sets it while sampling the game's view).
+        std::atomic<uint32_t> g_modCapture{0u};
+        bool t_gameViewKeyboardBlocked = false; // only used on the window thread inside sample()
+        bool t_gameViewMouseBlocked = false;
+
         float elementValue(const Element &element)
         {
             switch (element.source)
             {
             case Source::Keyboard:
+                if (t_gameViewKeyboardBlocked)
+                    return 0.0f;
                 if (element.code == kAnyShift)
                     return IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? 1.0f : 0.0f;
                 if (element.code == kAnyControl)
@@ -722,6 +729,8 @@ namespace ps2_host_input
                     return IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT) ? 1.0f : 0.0f;
                 return IsKeyDown(element.code) ? 1.0f : 0.0f;
             case Source::Pointer:
+                if (t_gameViewMouseBlocked)
+                    return 0.0f;
                 // With the mouse camera on, only while the mouse is captured (the click that captures it is skipped).
                 if (g_mouseCameraEnabled.load(std::memory_order_relaxed) && (!g_mouseLocked || element.code == g_ignoredMouseButton))
                     return 0.0f;
@@ -945,7 +954,7 @@ namespace ps2_host_input
             const auto [leftX, leftY] = stick(config, halves, LUp, config.invertL);
             const uint32_t invertRight = config.invertR | rightStickInvert();
             auto [rightX, rightY] = stick(config, halves, RUp, invertRight);
-            if (player == 0u && g_mouseMoved && g_mouseStickEnabled.load(std::memory_order_relaxed))
+            if (player == 0u && g_mouseMoved && !t_gameViewMouseBlocked && g_mouseStickEnabled.load(std::memory_order_relaxed))
             {
                 rightX = (invertRight & kInvertRightX) != 0u ? -g_mouseRightX : g_mouseRightX;
                 rightY = (invertRight & kInvertRightY) != 0u ? -g_mouseRightY : g_mouseRightY;
@@ -961,6 +970,44 @@ namespace ps2_host_input
         // LargeMotor/SmallMotor bindings name (window thread). small: on/off, as on the pad; large: 0-255.
         std::array<std::atomic<uint16_t>, kMaxPlayers> g_motors{};
         std::atomic<bool> g_blocked{false}; // the in-game menu has the input
+
+        // Mod SDK v5: physical pads, edges, and the keyboard / mouse snapshot (written by sample(), read by mods).
+        std::array<PadInputState, kMaxPlayers> g_physical{};
+        std::array<uint16_t, kMaxPlayers> g_previousButtons{};
+        std::array<uint16_t, kMaxPlayers> g_pressed{};
+        std::array<uint16_t, kMaxPlayers> g_released{};
+        constexpr uint32_t kModKeys = 512u;
+        std::array<uint8_t, kModKeys> g_keyDown{};
+        std::array<uint8_t, kModKeys> g_keyPressed{};
+        ModMouseSnapshot g_mouseSnapshot{};
+        uint32_t g_previousMouseButtons = 0u;
+
+        void sampleModDevices() // window thread, g_mutex NOT held
+        {
+            std::array<uint8_t, kModKeys> down{};
+            std::array<uint8_t, kModKeys> pressed{};
+            for (uint32_t key = 1; key < kModKeys; ++key)
+            {
+                down[key] = IsKeyDown(static_cast<int>(key)) ? 1u : 0u;
+                pressed[key] = IsKeyPressed(static_cast<int>(key)) ? 1u : 0u;
+            }
+            ModMouseSnapshot mouse;
+            const Vector2 position = GetMousePosition();
+            mouse.x = position.x;
+            mouse.y = position.y;
+            mouse.wheel = GetMouseWheelMove();
+            mouse.buttons = (IsMouseButtonDown(MOUSE_BUTTON_LEFT) ? 1u : 0u) | (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) ? 2u : 0u) |
+                            (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE) ? 4u : 0u);
+            mouse.pressed = mouse.buttons & ~g_previousMouseButtons;
+            mouse.released = g_previousMouseButtons & ~mouse.buttons;
+            g_previousMouseButtons = mouse.buttons;
+            mouse.capturedByGame = g_mouseLocked;
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_keyDown = down;
+            g_keyPressed = pressed;
+            // Wheel accumulates between mod reads of the same host frame only if unread? Keep the latest sample.
+            g_mouseSnapshot = mouse;
+        }
 
         void updateVibration()
         {
@@ -1008,19 +1055,46 @@ namespace ps2_host_input
         const uint32_t taps = multitapPorts();
         const uint32_t players = 2u + ((taps & 1u) ? 3u : 0u) + ((taps & 2u) ? 3u : 0u);
         std::array<PadInputState, kMaxPlayers> state{};
+        std::array<PadInputState, kMaxPlayers> physical{};
         const bool blocked = g_blocked.load(std::memory_order_relaxed);
+        const uint32_t capture = g_modCapture.load(std::memory_order_relaxed);
+        for (uint32_t player = 0; player < players; ++player)
+            physical[player] = readPort(player);
+        // The game's view: keyboard / mouse bindings filtered by mod capture, then idle while the menu or a mod
+        // captures the pads.
+        t_gameViewKeyboardBlocked = (capture & 2u) != 0u;
+        t_gameViewMouseBlocked = (capture & 4u) != 0u;
         for (uint32_t player = 0; player < players; ++player)
         {
-            state[player] = readPort(player);
-            if (blocked)
+            state[player] = (t_gameViewKeyboardBlocked || t_gameViewMouseBlocked) ? readPort(player) : physical[player];
+            if (blocked || (capture & 1u) != 0u)
             {
                 PadInputState idle;
                 idle.connected = state[player].connected;
                 state[player] = idle;
             }
         }
-        std::lock_guard<std::mutex> lock(g_mutex);
-        g_state = state;
+        t_gameViewKeyboardBlocked = false;
+        t_gameViewMouseBlocked = false;
+        if ((capture & 4u) != 0u && g_mouseLocked)
+        {
+            // MOUSE capture: the cursor is shown (the camera re-captures it on the next click after release).
+            EnableCursor();
+            g_mouseLocked = false;
+            g_ignoredMouseButton = -1;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_state = state;
+            for (uint32_t player = 0; player < kMaxPlayers; ++player)
+            {
+                g_pressed[player] = static_cast<uint16_t>(physical[player].buttons & ~g_previousButtons[player]);
+                g_released[player] = static_cast<uint16_t>(g_previousButtons[player] & ~physical[player].buttons);
+                g_previousButtons[player] = physical[player].buttons;
+            }
+            g_physical = physical;
+        }
+        sampleModDevices();
     }
 
     void setMouseStickEnabled(bool enabled)
@@ -1156,5 +1230,52 @@ namespace ps2_host_input
             }
         }
         return state;
+    }
+}
+
+namespace ps2_host_input
+{
+    void setModCapture(uint32_t flags)
+    {
+        g_modCapture.store(flags & 7u, std::memory_order_relaxed);
+    }
+
+    uint32_t modCapture()
+    {
+        return g_modCapture.load(std::memory_order_relaxed);
+    }
+
+    bool modPadSnapshot(uint32_t player, ModPadSnapshot &out)
+    {
+        if (player >= kMaxPlayers)
+            return false;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        out.physical = g_physical[player];
+        out.game = g_state[player];
+        out.pressed = g_pressed[player];
+        out.released = g_released[player];
+        return true;
+    }
+
+    ModMouseSnapshot modMouseSnapshot()
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_mouseSnapshot;
+    }
+
+    bool modKeyDown(uint32_t key)
+    {
+        if (key == 0u || key >= kModKeys)
+            return false;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_keyDown[key] != 0u;
+    }
+
+    bool modKeyPressed(uint32_t key)
+    {
+        if (key == 0u || key >= kModKeys)
+            return false;
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_keyPressed[key] != 0u;
     }
 }
