@@ -8,7 +8,7 @@
 
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%20x64-0078D6?logo=windows&logoColor=white)
 ![Plataforma](https://img.shields.io/badge/plataforma-Linux%20x86--64-FCC624?logo=linux&logoColor=black)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.4.1-d9261c)
+![Versão](https://img.shields.io/badge/Rev2-v0.1-d9261c)
 ![Status](https://img.shields.io/badge/status-beta-yellowgreen)
 ![Baseado em](https://img.shields.io/badge/baseado%20em-PS2Recomp-8A2BE2)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-blue)
@@ -29,6 +29,9 @@ Um port do *Urban Reign* para PC feito por **recompilação estática**: o códi
 compilado como um programa de Windows e de Linux, em vez de ser emulado. Os gráficos usam o renderizador do PCSX2
 (DirectX 11 no Windows, Vulkan no Linux), então dá para usar resolução interna alta, filtros de textura e pacotes de
 texturas HD.
+
+Este **fork Rev2** (v0.1) é baseado no port original de Urban Reign para PC feito por thiagordsfx (versão 1.4.1),
+com mudanças e empacotamento adicionais por Suco de Fruta/FruitusMaximus.
 
 - 60 FPS (progressive scan), inclusive nas lutas de 8
 - Widescreen de verdade (16:9, a câmera mostra mais do cenário) ou o 4:3 original
@@ -138,7 +141,8 @@ créditos completos) está no [**guia avançado**](docs/ADVANCED.pt-BR.md).
 
 ## Créditos
 
-- Feito por **thiagordsfx** — [GitHub](https://github.com/thiagordsfx) · [YouTube](https://www.youtube.com/@thiagordsfx)
+- Port original por **thiagordsfx** — [GitHub](https://github.com/thiagordsfx) · [YouTube](https://www.youtube.com/@thiagordsfx)
+- Fork Rev2 e mudanças adicionais por **Suco de Fruta/FruitusMaximus**
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp) (recompilador e runtime), [PCSX2](https://pcsx2.net/)
   (renderizador GS), [port do Shadow of the Colossus](https://github.com/LightVelox/sotc-vibe-pc),
   [recomp do God of War](https://github.com/KIexster/god-of-war-recomp),

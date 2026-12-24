@@ -9,7 +9,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6?logo=windows&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux%20x86--64-FCC624?logo=linux&logoColor=black)
-![Version](https://img.shields.io/badge/version-1.4.1-d9261c)
+![Version](https://img.shields.io/badge/Rev2-v0.1-d9261c)
 ![Status](https://img.shields.io/badge/status-beta-yellowgreen)
 ![Based on](https://img.shields.io/badge/based%20on-PS2Recomp-8A2BE2)
 ![License](https://img.shields.io/badge/license-GPL--3.0-blue)
@@ -29,6 +29,9 @@
 A PC port of *Urban Reign* made by **static recompilation**: the game's PS2 code was translated into C++ and compiled
 as a Windows and Linux program, instead of being emulated. The graphics use PCSX2's renderer (DirectX 11 on Windows,
 Vulkan on Linux), so you get high internal resolutions, texture filters and HD texture packs.
+
+This **Rev2 fork** (v0.1) is based on thiagordsfx's original Urban Reign PC Port (version 1.4.1), with additional
+changes and packaging by Suco de Fruta/FruitusMaximus.
 
 - 60 FPS (progressive scan), including 8-fighter brawls
 - Real widescreen (16:9) and ultrawide (21:9 / custom Hor+ camera) via hybrid decomp overrides, with configurable `FovScale`, `HudUltrawide` (`corners` / `safezone` / `stretch`), and `HudScale` (or the original 4:3)
@@ -139,7 +142,8 @@ sh tools/linux/install_deps.sh   # apt, dnf or pacman (uses sudo)
 
 ## Credits
 
-- Made by **thiagordsfx** — [GitHub](https://github.com/thiagordsfx) · [YouTube](https://www.youtube.com/@thiagordsfx)
+- Original PC port by **thiagordsfx** — [GitHub](https://github.com/thiagordsfx) · [YouTube](https://www.youtube.com/@thiagordsfx)
+- Rev2 fork and additional changes by **Suco de Fruta/FruitusMaximus**
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp) (recompiler and runtime), [PCSX2](https://pcsx2.net/) (GS renderer),
   [Shadow of the Colossus PC port](https://github.com/LightVelox/sotc-vibe-pc),
   [God of War PS2 recomp](https://github.com/KIexster/god-of-war-recomp),
